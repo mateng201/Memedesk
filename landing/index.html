@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MemeDesk — 查笔记与代码正文的本地工具，也能让 AI 来翻你的资料</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: #101727;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #10b981;
+      --info: #38bdf8;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at 80% 0%, #11243f 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 64px; }
+    nav { display: flex; justify-content: space-between; align-items: center; margin-bottom: 44px; gap: 12px; flex-wrap: wrap; }
+    .logo { font-weight: 800; font-size: 20px; display: flex; align-items: center; gap: 10px; }
+    .logo-mark { width: 32px; height: 32px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), var(--info)); color: #04130e; display: grid; place-items: center; font-weight: 900; }
+    .nav-links { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+    a { color: var(--info); text-decoration: none; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 9px; font-weight: 700; cursor: pointer; border: 1px solid transparent; }
+    .btn-primary { background: var(--accent); color: #04130e; }
+    .btn-outline { border-color: var(--border); color: var(--text); background: var(--card); }
+    .hero { text-align: center; padding: 16px 0 36px; }
+    .pill { display: inline-block; padding: 4px 12px; border-radius: 999px; background: rgba(16,185,129,.12); border: 1px solid rgba(16,185,129,.35); color: #6ee7b7; font-size: 13px; font-weight: 600; margin-bottom: 16px; }
+    h1 { font-size: clamp(28px, 4.2vw, 44px); line-height: 1.2; margin: 0 0 16px; }
+    .hero p { max-width: 740px; margin: 0 auto 26px; color: var(--muted); font-size: 16.5px; }
+    .cta-row { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-top: 32px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    .card h3 { margin: 0 0 8px; font-size: 17px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .notice-card { margin-top: 28px; background: rgba(245, 158, 11, 0.06); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 12px; padding: 18px 20px; }
+    .notice-card h3 { margin: 0 0 8px; color: #fcd34d; font-size: 16px; }
+    .notice-card ul { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+    pre { background: #050811; border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow-x: auto; font-family: "JetBrains Mono", Consolas, monospace; font-size: 13px; }
+    .section { margin-top: 36px; }
+    .utm-panel { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    .utm-panel input { background: #070b14; border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 8px 12px; min-width: 180px; flex: 1; }
+    footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <div class="logo">
+        <div class="logo-mark">M</div>
+        <span>MemeDesk · QNTX</span>
+      </div>
+      <div class="nav-links">
+        <a id="lnk-core" href="https://github.com/qntx/meme" target="_blank" rel="noopener">qntx/meme (GitHub)</a>
+        <a id="lnk-site" href="https://qntx.org" target="_blank" rel="noopener">qntx.org</a>
+        <button id="btn-lang" class="btn btn-outline" type="button">Switch to EN</button>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <div class="pill" data-zh="笔记与代码本地搜索面板 · 解压双击即用" data-en="Local Notes &amp; Code Search UI · Double-Click to Run">笔记与代码本地搜索面板 · 解压双击即用</div>
+      <h1 data-zh="记得写过却忘了在哪个文件？把笔记和代码放进来，自己秒搜，也能让 AI 来查" data-en="Search Inside Your Local Notes &amp; Code—Yourself or Through Your AI Tool">记得写过却忘了在哪个文件？把笔记和代码放进来，自己秒搜，也能让 AI 来查</h1>
+      <p data-zh="把原本需要敲命令行的开源工具 qntx/meme 做成点鼠标就能用的本地桌面面板：查的是文件正文而不只是文件名，原文件留在原位继续用 Typora 编辑；需要时也能一键接给 Cursor / Claude / Antigravity 查阅。" data-en="A point-and-click local control panel around qntx/meme. Search file contents (not just filenames) while keeping files in place, or connect your AI editor to look up your local notes.">把原本需要敲命令行的开源工具 qntx/meme 做成点鼠标就能用的本地桌面面板：查的是文件正文而不只是文件名，原文件留在原位继续用 Typora 编辑；需要时也能一键接给 Cursor / Claude / Antigravity 查阅。</p>
+      <div class="cta-row">
+        <a id="lnk-release" class="btn btn-primary" href="https://github.com/qntx/meme/releases" target="_blank" rel="noopener" data-zh="下载 Windows 便携包 (MemeDesk)" data-en="Download Portable Release">下载 Windows 便携包 (MemeDesk)</a>
+        <a class="btn btn-outline" href="#quickstart" data-zh="看最简 4 步怎么用" data-en="4-Step Quickstart">看最简 4 步怎么用</a>
+      </div>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <h3 data-zh="用法一：自己按正文内容秒搜" data-en="Mode 1: Search Contents Yourself">用法一：自己按正文内容秒搜</h3>
+        <p data-zh="先用默认的「按关键词找」无需任何 AI 模型，毫秒列出匹配文件和原文片段；记不清原话时，再按需下载模型用「按意思找」或「关键词 + 意思结合」。" data-en="Start immediately with keyword search (no AI model needed) to preview matching passages; optionally add semantic search by meaning later.">先用默认的「按关键词找」无需任何 AI 模型，毫秒列出匹配文件和原文片段；记不清原话时，再按需下载模型用「按意思找」或「关键词 + 意思结合」。</p>
+      </article>
+      <article class="card">
+        <h3 data-zh="用法二：让正在用的 AI 来翻资料" data-en="Mode 2: Let Your AI Look Up Docs">用法二：让正在用的 AI 来翻资料</h3>
+        <p data-zh="不用手动一篇篇复制给 AI。点一下把「查阅通道 (MCP)」写入 Cursor / Claude / Antigravity，让 AI 自己搜资料再总结回答，且不会拿你的文件训练新 AI。" data-en="1-click MCP setup lets Cursor, Claude Desktop, or Antigravity query your local docs directly—MemeDesk finds passages, your AI writes the summary.">不用手动一篇篇复制给 AI。点一下把「查阅通道 (MCP)」写入 Cursor / Claude / Antigravity，让 AI 自己搜资料再总结回答，且不会拿你的文件训练新 AI。</p>
+      </article>
+      <article class="card">
+        <h3 data-zh="国内开箱可跑，原文件不动" data-en="Files Stay in Place · Mirror Ready">国内开箱可跑，原文件不动</h3>
+        <p data-zh="文件始终留在你自己的目录里；需要下载语义模型时默认启用 hf-mirror.com 镜像，写配置前自动保留 .json.bak 备份。" data-en="Your files never move. Semantic model pulls default to hf-mirror.com, and client configs always create .json.bak backups first.">文件始终留在你自己的目录里；需要下载语义模型时默认启用 hf-mirror.com 镜像，写配置前自动保留 .json.bak 备份。</p>
+      </article>
+    </section>
+
+    <section id="quickstart" class="section card">
+      <h3 data-zh="第一次使用，先走最简单的 4 步" data-en="First-Time 4-Step Flow">第一次使用，先走最简单的 4 步</h3>
+      <pre><code data-zh="1. 解压便携包后双击 meme-desk.exe（自动在浏览器打开本机页面 http://127.0.0.1:8182）
+2. 进入「集合与向量任务」，填入一个笔记或项目文件夹路径，点击「添加并扫描索引」
+3. 回到「本地检索 &amp; 预览」，保持默认「按关键词找 (BM25)」，输入一个明确的词
+4. 点击左侧结果，确认右侧能查看原文。以后按需再启用模型或 MCP。" data-en="1. Extract portable zip and double-click meme-desk.exe (opens http://127.0.0.1:8182)
+2. Go to Collections &amp; Tasks, enter a folder path, and click Add &amp; Index Folder
+3. Return to Search &amp; Preview, keep Keyword Search (BM25), and search a concrete term
+4. Click a hit to preview the full doc. Enable semantic models or MCP anytime later.">1. 解压便携包后双击 meme-desk.exe（自动在浏览器打开本机页面 http://127.0.0.1:8182）
+2. 进入「集合与向量任务」，填入一个笔记或项目文件夹路径，点击「添加并扫描索引」
+3. 回到「本地检索 &amp; 预览」，保持默认「按关键词找 (BM25)」，输入一个明确的词
+4. 点击左侧结果，确认右侧能查看原文。以后按需再启用模型或 MCP。</code></pre>
+    </section>
+
+    <section class="notice-card">
+      <h3 data-zh="使用边界与本地隐私声明" data-en="Scope &amp; Local Privacy Notice">使用边界与本地隐私声明</h3>
+      <ul>
+        <li data-zh="文件格式范围：当前默认读取 .md 笔记；索引代码文件需在「文件过滤 Mask」填写后缀规则（如 **/*.{md,rs,ts,py}）。暂不直接解析 Word、PDF、图片或扫描件，现阶段定位为「笔记与代码搜索工具」。" data-en="File types: defaults to .md notes; code repositories require a glob mask (e.g. **/*.{md,rs,ts,py}). Word, PDF, images, and scans are not directly parsed yet.">文件格式范围：当前默认读取 .md 笔记；索引代码文件需在「文件过滤 Mask」填写后缀规则（如 **/*.{md,rs,ts,py}）。暂不直接解析 Word、PDF、图片或扫描件，现阶段定位为「笔记与代码搜索工具」。</li>
+        <li data-zh="“本地”的含义：资料整理与检索在本机完成，软件自身不含遥测或上传；仅下载引擎、拉取模型时联网。若通过 MCP 接入云端 AI，AI 查到的片段会随对话发送给对应服务商，涉密资料请注意区分。" data-en="What 'local' means: indexing and search run locally with zero telemetry. Internet is only used when downloading the engine/models, or when a connected cloud AI receives retrieved snippets in your chat.">“本地”的含义：资料整理与检索在本机完成，软件自身不含遥测或上传；仅下载引擎、拉取模型时联网。若通过 MCP 接入云端 AI，AI 查到的片段会随对话发送给对应服务商，涉密资料请注意区分。</li>
+      </ul>
+    </section>
+
+    <section class="section card">
+      <h3 data-zh="渠道来源链接生成器 (UTM)" data-en="Campaign Link Builder (UTM)">渠道来源链接生成器 (UTM)</h3>
+      <p style="color: var(--muted); font-size: 13.5px;" data-zh="用于视频简介、图文笔记等渠道统计访问来源，自动附带 utm 参数。" data-en="Preserves utm_source / utm_medium / utm_campaign parameters for channel attribution.">用于视频简介、图文笔记等渠道统计访问来源，自动附带 utm 参数。</p>
+      <div class="utm-panel">
+        <input id="utm-src" type="text" value="bilibili" placeholder="utm_source (bilibili/xhs/github)" />
+        <input id="utm-med" type="text" value="video" placeholder="utm_medium" />
+        <input id="utm-cmp" type="text" value="memedesk_launch" placeholder="utm_campaign" />
+      </div>
+      <pre id="utm-out" style="margin-top: 12px;"></pre>
+    </section>
+
+    <footer>
+      <span>MemeDesk · Built around <code>qntx/meme</code> (MIT / Apache-2.0)</span>
+      <span>Local-first Notes &amp; Code Search Tool</span>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      let lang = "zh";
+      const btn = document.getElementById("btn-lang");
+      const apply = () => {
+        document.querySelectorAll("[data-zh]").forEach((el) => {
+          el.textContent = el.getAttribute(`data-${lang}`);
+        });
+        btn.textContent = lang === "zh" ? "Switch to EN" : "切换中文";
+      };
+      btn.addEventListener("click", () => {
+        lang = lang === "zh" ? "en" : "zh";
+        apply();
+      });
+
+      const params = new URLSearchParams(location.search);
+      const srcEl = document.getElementById("utm-src");
+      const medEl = document.getElementById("utm-med");
+      const cmpEl = document.getElementById("utm-cmp");
+      if (params.get("utm_source")) srcEl.value = params.get("utm_source");
+      if (params.get("utm_medium")) medEl.value = params.get("utm_medium");
+      if (params.get("utm_campaign")) cmpEl.value = params.get("utm_campaign");
+
+      const syncUtm = () => {
+        const qs = new URLSearchParams({
+          utm_source: srcEl.value.trim() || "direct",
+          utm_medium: medEl.value.trim() || "organic",
+          utm_campaign: cmpEl.value.trim() || "memedesk"
+        }).toString();
+        document.getElementById("utm-out").textContent = `${location.origin}${location.pathname}?${qs}`;
+        ["lnk-core", "lnk-site", "lnk-release"].forEach((id) => {
+          const a = document.getElementById(id);
+          const base = a.href.split("?")[0];
+          a.href = `${base}?${qs}`;
+        });
+      };
+      [srcEl, medEl, cmpEl].forEach((i) => i.addEventListener("input", syncUtm));
+      syncUtm();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,208 @@
+//! Safe MCP client configuration discovery, snippet generation, backup, and
+//! JSON merge writer for Cursor, Claude Desktop, and Antigravity.
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClientTargetInfo {
+    pub id: String,
+    pub name: String,
+    pub config_path: String,
+    pub exists: bool,
+    pub configured: bool,
+    pub snippet_stdio: String,
+    pub snippet_http: String,
+}
+
+pub fn detect_client_paths() -> Vec<(&'static str, &'static str, Option<PathBuf>)> {
+    let home = dirs::home_dir();
+    let config = dirs::config_dir();
+
+    let cursor = home.as_ref().map(|h| h.join(".cursor").join("mcp.json"));
+
+    let claude = if cfg!(target_os = "macos") {
+        home.as_ref().map(|h| {
+            h.join("Library")
+                .join("Application Support")
+                .join("Claude")
+                .join("claude_desktop_config.json")
+        })
+    } else {
+        config
+            .as_ref()
+            .map(|c| c.join("Claude").join("claude_desktop_config.json"))
+    };
+
+    let antigravity = home
+        .as_ref()
+        .map(|h| h.join(".gemini").join("antigravity").join("mcp_config.json"));
+
+    vec![
+        ("cursor", "Cursor", cursor),
+        ("claude", "Claude Desktop", claude),
+        ("antigravity", "Antigravity", antigravity),
+    ]
+}
+
+pub fn build_meme_server_entry(
+    transport: &str,
+    meme_bin: &str,
+    http_port: u16,
+    use_hf_mirror: bool,
+) -> Value {
+    if transport == "http" {
+        json!({
+            "url": format!("http://127.0.0.1:{http_port}/mcp")
+        })
+    } else {
+        let mut obj = Map::new();
+        obj.insert("command".to_owned(), json!(meme_bin));
+        obj.insert("args".to_owned(), json!(["mcp"]));
+        if use_hf_mirror {
+            obj.insert(
+                "env".to_owned(),
+                json!({ "HF_ENDPOINT": "https://hf-mirror.com" }),
+            );
+        }
+        Value::Object(obj)
+    }
+}
+
+pub fn build_client_snippet(
+    transport: &str,
+    meme_bin: &str,
+    http_port: u16,
+    use_hf_mirror: bool,
+) -> String {
+    let entry = build_meme_server_entry(transport, meme_bin, http_port, use_hf_mirror);
+    let wrapper = json!({
+        "mcpServers": {
+            "meme": entry
+        }
+    });
+    serde_json::to_string_pretty(&wrapper).unwrap_or_default()
+}
+
+pub fn is_meme_configured(path: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    val.get("mcpServers")
+        .and_then(|s| s.get("meme"))
+        .is_some()
+}
+
+pub fn list_client_targets(
+    meme_bin: &str,
+    http_port: u16,
+    use_hf_mirror: bool,
+) -> Vec<ClientTargetInfo> {
+    let snippet_stdio = build_client_snippet("stdio", meme_bin, http_port, use_hf_mirror);
+    let snippet_http = build_client_snippet("http", meme_bin, http_port, use_hf_mirror);
+
+    detect_client_paths()
+        .into_iter()
+        .map(|(id, name, path_opt)| {
+            let exists = path_opt.as_ref().is_some_and(|p| p.is_file());
+            let configured = path_opt.as_ref().is_some_and(|p| is_meme_configured(p));
+            ClientTargetInfo {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                config_path: path_opt
+                    .map_or_else(|| "Unknown".to_owned(), |p| p.display().to_string()),
+                exists,
+                configured,
+                snippet_stdio: snippet_stdio.clone(),
+                snippet_http: snippet_http.clone(),
+            }
+        })
+        .collect()
+}
+
+pub fn write_meme_config_to_file(
+    path: &Path,
+    transport: &str,
+    meme_bin: &str,
+    http_port: u16,
+    use_hf_mirror: bool,
+) -> Result<Option<PathBuf>, String> {
+    let mut root: Value = if path.is_file() {
+        let raw = std::fs::read_to_string(path).map_err(|e| format!("read config: {e}"))?;
+        if raw.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&raw)
+                .map_err(|e| format!("Existing JSON in {} is invalid: {e}", path.display()))?
+        }
+    } else {
+        json!({})
+    };
+
+    let root_obj = root
+        .as_object_mut()
+        .ok_or_else(|| "Root JSON value must be an object".to_owned())?;
+
+    let backup_path = if path.is_file() {
+        let bak = path.with_extension("json.bak");
+        std::fs::copy(path, &bak).map_err(|e| format!("backup failed: {e}"))?;
+        Some(bak)
+    } else {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
+        }
+        None
+    };
+
+    let servers_val = root_obj
+        .entry("mcpServers")
+        .or_insert_with(|| Value::Object(Map::new()));
+    let servers_obj = servers_val
+        .as_object_mut()
+        .ok_or_else(|| "`mcpServers` in existing config is not an object".to_owned())?;
+
+    let entry = build_meme_server_entry(transport, meme_bin, http_port, use_hf_mirror);
+    servers_obj.insert("meme".to_owned(), entry);
+
+    let pretty = serde_json::to_string_pretty(&root).map_err(|e| format!("serialize: {e}"))?;
+    std::fs::write(path, format!("{pretty}\n")).map_err(|e| format!("write config: {e}"))?;
+    Ok(backup_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merges_existing_mcp_servers_with_backup() {
+        let dir = std::env::temp_dir().join(format!("memedesk-mcp-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("mcp.json");
+        std::fs::write(
+            &cfg,
+            r#"{"mcpServers":{"other":{"command":"echo","args":["hi"]}},"theme":"dark"}"#,
+        )
+        .unwrap();
+
+        let bak = write_meme_config_to_file(&cfg, "stdio", "C:\\bin\\meme.exe", 8181, true).unwrap();
+        assert!(bak.is_some());
+        assert!(bak.unwrap().is_file());
+
+        let updated: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(updated["theme"], "dark");
+        assert_eq!(updated["mcpServers"]["other"]["command"], "echo");
+        assert_eq!(updated["mcpServers"]["meme"]["command"], "C:\\bin\\meme.exe");
+        assert_eq!(
+            updated["mcpServers"]["meme"]["env"]["HF_ENDPOINT"],
+            "https://hf-mirror.com"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
