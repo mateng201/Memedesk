@@ -19,7 +19,7 @@ if (-not (Test-Path $CoreExe)) {
     throw "Missing core engine binary: $CoreExe"
 }
 
-$StageDir = Join-Path $Root "dist\portable_stage"
+$StageDir = Join-Path $Root "dist\stage_build"
 if (Test-Path $StageDir) {
     Remove-Item -Recurse -Force $StageDir
 }
@@ -48,6 +48,7 @@ if (Test-Path $ZipPath) {
 Write-Host "[3/4] Creating $ZipPath..."
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($StageDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+Remove-Item -Recurse -Force $StageDir
 
 Write-Host "[4/4] Done!"
 Get-Item $ReleaseExe, $ZipPath | Format-Table Name, Length, LastWriteTime

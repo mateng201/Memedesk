@@ -393,7 +393,12 @@ pub async fn get_mcp_configs(State(state): State<Arc<AppState>>) -> Response {
     let settings = state.settings.lock().await.clone();
     let meme_bin = resolve_meme_binary(&settings)
         .map_or_else(|| "meme".to_owned(), |p| p.display().to_string());
-    let targets = mcp_config::list_client_targets(&meme_bin, settings.mcp_port, settings.use_hf_mirror);
+    let targets = mcp_config::list_client_targets(
+        &meme_bin,
+        settings.mcp_port,
+        settings.use_hf_mirror,
+        settings.index_name.as_deref(),
+    );
     Json(json!({ "ok": true, "meme_bin": meme_bin, "targets": targets })).into_response()
 }
 
@@ -424,6 +429,7 @@ pub async fn post_mcp_apply(
         &meme_bin,
         settings.mcp_port,
         settings.use_hf_mirror,
+        settings.index_name.as_deref(),
     ) {
         Ok(backup) => {
             let mut s = state.settings.lock().await;

@@ -36,9 +36,15 @@ pub fn detect_client_paths() -> Vec<(&'static str, &'static str, Option<PathBuf>
             .map(|c| c.join("Claude").join("claude_desktop_config.json"))
     };
 
-    let antigravity = home
-        .as_ref()
-        .map(|h| h.join(".gemini").join("antigravity").join("mcp_config.json"));
+    let antigravity = home.as_ref().map(|h| {
+        let v2_dir = h.join(".gemini").join("config");
+        let legacy = h.join(".gemini").join("antigravity").join("mcp_config.json");
+        if v2_dir.is_dir() || !legacy.exists() {
+            v2_dir.join("mcp_config.json")
+        } else {
+            legacy
+        }
+    });
 
     vec![
         ("cursor", "Cursor", cursor),
@@ -52,15 +58,23 @@ pub fn build_meme_server_entry(
     meme_bin: &str,
     http_port: u16,
     use_hf_mirror: bool,
+    index_name: Option<&str>,
 ) -> Value {
     if transport == "http" {
         json!({
             "url": format!("http://127.0.0.1:{http_port}/mcp")
         })
     } else {
+        let mut args: Vec<String> = Vec::new();
+        if let Some(idx) = index_name.map(str::trim).filter(|s| !s.is_empty() && *s != "index") {
+            args.push("--index".to_owned());
+            args.push(idx.to_owned());
+        }
+        args.push("mcp".to_owned());
+
         let mut obj = Map::new();
         obj.insert("command".to_owned(), json!(meme_bin));
-        obj.insert("args".to_owned(), json!(["mcp"]));
+        obj.insert("args".to_owned(), json!(args));
         if use_hf_mirror {
             obj.insert(
                 "env".to_owned(),
@@ -76,8 +90,9 @@ pub fn build_client_snippet(
     meme_bin: &str,
     http_port: u16,
     use_hf_mirror: bool,
+    index_name: Option<&str>,
 ) -> String {
-    let entry = build_meme_server_entry(transport, meme_bin, http_port, use_hf_mirror);
+    let entry = build_meme_server_entry(transport, meme_bin, http_port, use_hf_mirror, index_name);
     let wrapper = json!({
         "mcpServers": {
             "meme": entry
@@ -102,9 +117,10 @@ pub fn list_client_targets(
     meme_bin: &str,
     http_port: u16,
     use_hf_mirror: bool,
+    index_name: Option<&str>,
 ) -> Vec<ClientTargetInfo> {
-    let snippet_stdio = build_client_snippet("stdio", meme_bin, http_port, use_hf_mirror);
-    let snippet_http = build_client_snippet("http", meme_bin, http_port, use_hf_mirror);
+    let snippet_stdio = build_client_snippet("stdio", meme_bin, http_port, use_hf_mirror, index_name);
+    let snippet_http = build_client_snippet("http", meme_bin, http_port, use_hf_mirror, index_name);
 
     detect_client_paths()
         .into_iter()
@@ -131,6 +147,7 @@ pub fn write_meme_config_to_file(
     meme_bin: &str,
     http_port: u16,
     use_hf_mirror: bool,
+    index_name: Option<&str>,
 ) -> Result<Option<PathBuf>, String> {
     let mut root: Value = if path.is_file() {
         let raw = std::fs::read_to_string(path).map_err(|e| format!("read config: {e}"))?;
@@ -166,7 +183,7 @@ pub fn write_meme_config_to_file(
         .as_object_mut()
         .ok_or_else(|| "`mcpServers` in existing config is not an object".to_owned())?;
 
-    let entry = build_meme_server_entry(transport, meme_bin, http_port, use_hf_mirror);
+    let entry = build_meme_server_entry(transport, meme_bin, http_port, use_hf_mirror, index_name);
     servers_obj.insert("meme".to_owned(), entry);
 
     let pretty = serde_json::to_string_pretty(&root).map_err(|e| format!("serialize: {e}"))?;
@@ -190,7 +207,9 @@ mod tests {
         )
         .unwrap();
 
-        let bak = write_meme_config_to_file(&cfg, "stdio", "C:\\bin\\meme.exe", 8181, true).unwrap();
+        let bak =
+            write_meme_config_to_file(&cfg, "stdio", "C:\\bin\\meme.exe", 8181, true, Some("notes"))
+                .unwrap();
         assert!(bak.is_some());
         assert!(bak.unwrap().is_file());
 
@@ -198,6 +217,10 @@ mod tests {
         assert_eq!(updated["theme"], "dark");
         assert_eq!(updated["mcpServers"]["other"]["command"], "echo");
         assert_eq!(updated["mcpServers"]["meme"]["command"], "C:\\bin\\meme.exe");
+        assert_eq!(
+            updated["mcpServers"]["meme"]["args"],
+            json!(["--index", "notes", "mcp"])
+        );
         assert_eq!(
             updated["mcpServers"]["meme"]["env"]["HF_ENDPOINT"],
             "https://hf-mirror.com"

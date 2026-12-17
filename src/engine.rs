@@ -184,6 +184,9 @@ impl AppState {
 }
 
 pub fn default_settings_path() -> PathBuf {
+    if let Some(dir) = std::env::var_os("MEME_DESK_CONFIG_DIR").filter(|s| !s.is_empty()) {
+        return PathBuf::from(dir).join("settings.json");
+    }
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("meme-desk")
@@ -191,6 +194,9 @@ pub fn default_settings_path() -> PathBuf {
 }
 
 pub fn engine_cache_bin_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("MEME_DESK_CACHE_DIR").filter(|s| !s.is_empty()) {
+        return PathBuf::from(dir).join("bin");
+    }
     dirs::cache_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("meme-desk")
