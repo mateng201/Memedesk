@@ -106,9 +106,9 @@
           <input id="search-query" type="text" autocomplete="off" placeholder="搜文件正文里的关键词（如 UTM、函数名、报错原文）..." data-i18n-placeholder="search_placeholder" />
           <select id="search-mode" title="检索模式">
             <option value="search" data-i18n="mode_bm25">按关键词找 · 极速检索 (BM25 · 无需模型)</option>
-            <option value="vsearch" data-i18n="mode_vec">按意思找 · 语义向量 (VSearch · 需模型)</option>
+            <option value="vsearch" data-i18n="mode_vec">按意思找 · 语义检索+关键词定位 (需模型，准确优先，可能较慢)</option>
             <option value="query_fast" data-i18n="mode_fast_hybrid">关键词+意思 · 快速混合 (无需深度精排)</option>
-            <option value="query" data-i18n="mode_hybrid">关键词+意思结合 · 混合精排 (Query · 需模型)</option>
+            <option value="query" data-i18n="mode_hybrid">关键词+意思结合 · 混合精排 (需模型，深度重排可能较慢)</option>
           </select>
           <select id="search-collection">
             <option value="" data-i18n="all_collections">全部集合</option>

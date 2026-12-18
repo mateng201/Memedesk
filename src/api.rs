@@ -192,8 +192,8 @@ pub async fn post_search(
 
     let subcmd = if mode == "search" { "search" } else { "query" };
     let query_arg = match mode {
-        "vsearch" => format!("vec: {query_text}"),
-        "query_fast" => format!("lex: {query_text}\nvec: {query_text}"),
+        "vsearch" => build_semantic_query(query_text),
+        "query_fast" | "query" => build_semantic_query(query_text),
         _ => query_text.to_owned(),
     };
 
@@ -202,9 +202,10 @@ pub async fn post_search(
         return err_json(StatusCode::PRECONDITION_FAILED, "meme binary not found");
     };
 
-    // Explicit query-document syntax preserves the user's wording and bypasses
-    // automatic expansion for semantic and fast hybrid searches.
+    // Structured query documents preserve the user's original wording and
+    // avoid the engine's English-centric auto-expansion for semantic modes.
     let limit_str = limit.to_string();
+    let candidate_limit = "80";
     let mut args: Vec<&str> = vec![
         subcmd,
         &query_arg,
@@ -215,8 +216,13 @@ pub async fn post_search(
         "--full-path",
         "--line-numbers",
     ];
-    if matches!(mode, "query_fast" | "vsearch") {
+    if matches!(mode, "query_fast") {
         args.push("--no-rerank");
+    } else if matches!(mode, "query" | "vsearch") {
+        // Precision-first semantic modes rerank a wider candidate pool. The
+        // fast hybrid option remains available for latency-sensitive searches.
+        args.push("--candidate-limit");
+        args.push(candidate_limit);
     }
     let col_owned;
     if let Some(col) = req.collection.as_deref().filter(|s| !s.is_empty()) {
@@ -276,6 +282,109 @@ pub async fn get_doc(State(state): State<Arc<AppState>>, Query(q): Query<DocQuer
     }
 }
 
+fn build_semantic_query(query: &str) -> String {
+    let expanded = semantic_query_expansion(query);
+    let intent = format!(
+        "根据用户原始查询“{query}”检索直接相关段落，保持主题和语言，优先匹配同义表述及具体操作说明，避免无关解释。"
+    );
+    format!(
+        "intent: {intent}\nlex: {}\nvec: {}",
+        expanded.lexical, expanded.vector
+    )
+}
+
+struct SemanticQueryExpansion {
+    lexical: String,
+    vector: String,
+}
+
+fn semantic_query_expansion(query: &str) -> SemanticQueryExpansion {
+    let normalized = query.to_lowercase();
+    let first_use = [
+        "首次使用",
+        "第一次使用",
+        "初次使用",
+        "first use",
+        "first-time use",
+        "first time",
+    ]
+    .iter()
+    .any(|needle| normalized.contains(needle));
+    let troubleshooting = [
+        "排查",
+        "故障",
+        "报错",
+        "错误",
+        "troubleshoot",
+        "debug",
+        "error",
+    ]
+    .iter()
+    .any(|needle| normalized.contains(needle));
+    let setup = [
+        "配置",
+        "安装",
+        "接入",
+        "设置",
+        "configure",
+        "install",
+        "setup",
+    ]
+    .iter()
+    .any(|needle| normalized.contains(needle));
+
+    let (aliases, context) = if first_use {
+        (
+            "第一次使用 初次使用 新手入门 新手上手 首次启动 入门指引 first use first-time use onboarding getting started".to_owned(),
+            "首次开始使用某个工具时的入门、初始化和设置步骤".to_owned(),
+        )
+    } else if troubleshooting {
+        (
+            "问题诊断 错误原因 修复方法 故障排除 troubleshooting debugging error diagnosis fixes"
+                .to_owned(),
+            "相关的问题诊断、错误原因、故障排除和修复步骤".to_owned(),
+        )
+    } else if setup {
+        (
+            "安装 配置 设置 接入 部署 setup configuration installation integration".to_owned(),
+            "相关的安装、配置、设置或接入步骤".to_owned(),
+        )
+    } else {
+        (String::new(), query.to_owned())
+    };
+
+    let aliases = aliases
+        .split_whitespace()
+        .filter(|alias| !normalized.contains(&alias.to_lowercase()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let lexical = if aliases.is_empty() {
+        query.to_owned()
+    } else {
+        format!("{query} {aliases}")
+    };
+    let vector = if context == query {
+        query.to_owned()
+    } else {
+        format!("{query}；{context}")
+    };
+    SemanticQueryExpansion {
+        lexical: remove_unmatched_quotes(&lexical),
+        vector: remove_unmatched_quotes(&vector),
+    }
+}
+
+// Typed query lines treat double quotes as phrase delimiters. Keep valid quoted
+// phrases intact, but don't let a user's unmatched quote invalidate the query.
+fn remove_unmatched_quotes(value: &str) -> String {
+    if value.chars().filter(|ch| *ch == '"').count() % 2 == 0 {
+        return value.to_owned();
+    }
+    let Some(index) = value.rfind('"') else {
+        return value.to_owned();
+    };
+    format!("{}{}", &value[..index], &value[index + 1..])
+}
 fn validate_search_request(req: &SearchReq) -> Result<(), &'static str> {
     let query = req.query.trim();
     if query.is_empty() {
@@ -641,6 +750,29 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use tower::ServiceExt;
+
+    #[test]
+    fn semantic_query_preserves_original_text_and_expands_common_intents() {
+        let first_use = build_semantic_query("首次使用");
+        assert!(first_use.contains("lex: 首次使用 第一次使用"));
+        assert!(first_use.contains("vec: 首次使用；首次开始使用某个工具"));
+        assert!(first_use.contains("onboarding"));
+        assert!(first_use.contains("首次使用"));
+
+        let troubleshooting = build_semantic_query("启动报错怎么排查");
+        assert!(troubleshooting.contains("故障排除"));
+        assert!(troubleshooting.contains("启动报错怎么排查"));
+
+        let generic = build_semantic_query("项目如何缓存结果");
+        assert!(generic.contains("lex: 项目如何缓存结果"));
+        assert!(generic.contains("vec: 项目如何缓存结果"));
+        assert!(!generic.contains("English-centric"));
+
+        let unmatched_quote = build_semantic_query("how to use \"quotes");
+        assert!(unmatched_quote.contains("lex: how to use quotes"));
+        assert!(unmatched_quote.contains("vec: how to use quotes"));
+        assert!(unmatched_quote.contains("how to use \"quotes"));
+    }
 
     #[test]
     fn search_validation_enforces_mode_line_length_and_result_cap() {

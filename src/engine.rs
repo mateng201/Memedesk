@@ -969,6 +969,7 @@ pub fn parse_search_json(stdout: &str) -> Result<Vec<SearchHit>, String> {
         let line = row
             .get("line")
             .and_then(|v| v.as_u64())
+            .filter(|line| *line > 0)
             .and_then(|n| usize::try_from(n).ok());
         let title = row
             .get("title")
@@ -1139,6 +1140,14 @@ mod tests {
         let parsed = parse_search_json(&wrapper).unwrap();
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].line, Some(7));
+    }
+
+    #[test]
+    fn ignores_missing_or_zero_search_locations() {
+        let missing = parse_search_json(r#"{"file":"notes.md","score":0.4}"#).unwrap();
+        let zero = parse_search_json(r#"{"file":"notes.md","line":0,"score":0.4}"#).unwrap();
+        assert_eq!(missing[0].line, None);
+        assert_eq!(zero[0].line, None);
     }
 
     #[test]

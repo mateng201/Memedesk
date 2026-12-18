@@ -24,10 +24,12 @@
       search_placeholder: "搜文件正文里的关键词（如 UTM、函数名、报错原文）...",
       mode_bm25: "按关键词找 · 极速检索 (BM25 · 无需模型)",
       mode_fast_hybrid: "关键词+意思 · 快速混合 (需向量，不做深度精排)",
-      mode_hybrid: "关键词+意思结合 · 混合精排 (Query · 需模型)",
-      mode_vec: "按意思找 · 语义向量 (VSearch · 需模型)",
+      mode_hybrid: "关键词+意思结合 · 混合精排 (需模型，深度重排可能较慢)",
+      mode_vec: "按意思找 · 语义检索+关键词定位 (需模型，准确优先，可能较慢)",
       all_collections: "全部集合",
       btn_search: "检索",
+      searching_deep: "正在对更多候选片段进行本地精排，可能需要一些时间…",
+      searching_fast: "正在检索…",
       search_hint_line: "提示：按关键词找无需下载模型；「按意思找」和「混合精排」需先在「集合与向量任务」拉取模型并生成向量。",
       results_heading: "命中结果",
       search_empty_hint: "输入正文关键词即可开搜。首次使用请先到「集合与向量任务」添加一个本地文件夹。",
@@ -98,10 +100,12 @@
       search_placeholder: "Search inside files (e.g. UTM, function names, error text)...",
       mode_bm25: "By Keyword · Fast Search (BM25 · No Model)",
       mode_fast_hybrid: "Keyword + Meaning · Fast Hybrid (Vectors, no deep rerank)",
-      mode_hybrid: "Keyword + Meaning · Hybrid (Query · Models)",
-      mode_vec: "By Meaning · Semantic Vector (VSearch · Models)",
+      mode_hybrid: "Keyword + Meaning · Deep Hybrid (Models; reranking may take longer)",
+      mode_vec: "By Meaning · Semantic Search + Keyword Anchoring (Models, accuracy-first; may be slower)",
       all_collections: "All Collections",
       btn_search: "Search",
+      searching_deep: "Reranking local candidate passages; this may take a while…",
+      searching_fast: "Searching…",
       search_hint_line: "Tip: Keyword search works without models. Semantic & Hybrid search require running Pull Models + Embed Vectors first.",
       results_heading: "Search Hits",
       search_empty_hint: "Enter a query to search file contents. Add a local folder in Collections & Tasks first.",
@@ -301,7 +305,7 @@
 
   async function loadDoc(fileUri, line) {
     const token = ++state.loadToken;
-    state.currentHitLine = Number.isInteger(Number(line)) ? Number(line) : null;
+    state.currentHitLine = Number.isSafeInteger(line) && line > 0 ? line : null;
     state.rawMode = true;
     $("#preview-title").textContent = fileUri;
     $("#preview-body").innerHTML = `<div class="empty-state">Loading...</div>`;
@@ -544,6 +548,9 @@
       const btn = $("#btn-search");
       btn.disabled = true;
       const t0 = performance.now();
+      $("#search-meta").textContent = ["query", "vsearch"].includes(mode)
+        ? I18N[state.lang].searching_deep
+        : I18N[state.lang].searching_fast;
       try {
         const res = await api("/api/search", {
           method: "POST",
@@ -583,6 +590,7 @@
         }
         refreshState();
       } catch (err) {
+        $("#search-meta").textContent = err.message;
         showToast(err.message, true);
       } finally {
         btn.disabled = false;
