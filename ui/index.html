@@ -106,7 +106,7 @@
           <input id="search-query" type="text" autocomplete="off" placeholder="搜文件正文里的关键词（如 UTM、函数名、报错原文）..." data-i18n-placeholder="search_placeholder" />
           <select id="search-mode" title="检索模式">
             <option value="search" data-i18n="mode_bm25">按关键词找 · 极速检索 (BM25 · 无需模型)</option>
-            <option value="vsearch" data-i18n="mode_vec">按意思找 · 语义检索+关键词定位 (需模型，准确优先，可能较慢)</option>
+            <option value="vsearch" data-i18n="mode_vec">按意思找 · 纯语义向量 (需先拉模型并建向量)</option>
             <option value="query_fast" data-i18n="mode_fast_hybrid">关键词+意思 · 快速混合 (无需深度精排)</option>
             <option value="query" data-i18n="mode_hybrid">关键词+意思结合 · 混合精排 (需模型，深度重排可能较慢)</option>
           </select>
@@ -134,13 +134,19 @@
           </div>
         </section>
 
-        <section class="pane preview-pane">
+        <section class="pane preview-pane" tabindex="-1">
           <div class="pane-head">
             <h3 id="preview-title" data-i18n="preview_heading">文档全文预览</h3>
             <div class="preview-actions">
               <button id="btn-toggle-raw" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_raw">源码 / 渲染</button>
               <button id="btn-copy-doc" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_copy_uri">复制 URI</button>
             </div>
+          </div>
+          <div id="preview-findbar" class="preview-findbar hidden">
+            <input id="preview-find-input" type="text" autocomplete="off" placeholder="页内定位词 (Ctrl+F)..." data-i18n-placeholder="find_in_doc_placeholder" />
+            <span id="preview-match-counter" class="match-counter">0 / 0</span>
+            <button id="btn-match-prev" class="btn btn-ghost btn-sm" type="button" title="Shift+Enter" data-i18n="btn_match_prev">↑ 上一条</button>
+            <button id="btn-match-next" class="btn btn-ghost btn-sm" type="button" title="Enter" data-i18n="btn_match_next">↓ 下一条</button>
           </div>
           <div id="preview-body" class="preview-body markdown-body">
             <div class="empty-state" data-i18n="preview_empty">点击左侧命中条目即可查看文档原文（原文件仍在原目录，可用 Typora 等继续编辑）。</div>

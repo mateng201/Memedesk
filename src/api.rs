@@ -190,46 +190,14 @@ pub async fn post_search(
     let mode = req.mode.as_deref().unwrap_or("search");
     let limit = req.limit.unwrap_or(15);
 
-    let subcmd = if mode == "search" { "search" } else { "query" };
-    let query_arg = match mode {
-        "vsearch" => build_semantic_query(query_text),
-        "query_fast" | "query" => build_semantic_query(query_text),
-        _ => query_text.to_owned(),
-    };
-
     let settings = state.settings.lock().await.clone();
     let Some(bin) = resolve_meme_binary(&settings) else {
         return err_json(StatusCode::PRECONDITION_FAILED, "meme binary not found");
     };
 
-    // Structured query documents preserve the user's original wording and
-    // avoid the engine's English-centric auto-expansion for semantic modes.
-    let limit_str = limit.to_string();
-    let candidate_limit = "80";
-    let mut args: Vec<&str> = vec![
-        subcmd,
-        &query_arg,
-        "--format",
-        "json",
-        "-n",
-        &limit_str,
-        "--full-path",
-        "--line-numbers",
-    ];
-    if matches!(mode, "query_fast") {
-        args.push("--no-rerank");
-    } else if matches!(mode, "query" | "vsearch") {
-        // Precision-first semantic modes rerank a wider candidate pool. The
-        // fast hybrid option remains available for latency-sensitive searches.
-        args.push("--candidate-limit");
-        args.push(candidate_limit);
-    }
-    let col_owned;
-    if let Some(col) = req.collection.as_deref().filter(|s| !s.is_empty()) {
-        col_owned = col.to_owned();
-        args.push("-c");
-        args.push(&col_owned);
-    }
+    let collection = req.collection.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let arg_strings = build_search_args(query_text, mode, limit, collection);
+    let args: Vec<&str> = arg_strings.iter().map(String::as_str).collect();
 
     match run_capture(&bin, &settings, &args).await {
         Ok((code, out, err)) => {
@@ -242,7 +210,7 @@ pub async fn post_search(
                     let mut s = state.settings.lock().await;
                     s.milestones.ran_search = true;
                     let _ = save_settings(&state.settings_path, &s);
-                    Json(json!({ "ok": true, "mode": mode, "warm": false, "hits": hits }))
+                    Json(json!({ "ok": true, "mode": mode, "hits": hits }))
                         .into_response()
                 }
                 Err(e) => err_json(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -250,6 +218,68 @@ pub async fn post_search(
         }
         Err(e) => err_json(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
+}
+
+fn build_search_args(
+    query_text: &str,
+    mode: &str,
+    limit: usize,
+    collection: Option<&str>,
+) -> Vec<String> {
+    let limit_str = limit.to_string();
+    let mut args = match mode {
+        "vsearch" => {
+            let vec_query = semantic_query_expansion(query_text).vector;
+            vec![
+                "vsearch".to_owned(),
+                vec_query,
+                "--format".to_owned(),
+                "json".to_owned(),
+                "-n".to_owned(),
+                limit_str,
+                "--min-score".to_owned(),
+                "0.15".to_owned(),
+                "--full-path".to_owned(),
+                "--line-numbers".to_owned(),
+            ]
+        }
+        "query_fast" | "query" => {
+            let structured = build_semantic_query(query_text);
+            let mut list = vec![
+                "query".to_owned(),
+                structured,
+                "--format".to_owned(),
+                "json".to_owned(),
+                "-n".to_owned(),
+                limit_str,
+                "--full-path".to_owned(),
+                "--line-numbers".to_owned(),
+            ];
+            if mode == "query_fast" {
+                list.push("--no-rerank".to_owned());
+            } else {
+                list.push("--candidate-limit".to_owned());
+                list.push("80".to_owned());
+            }
+            list
+        }
+        _ => vec![
+            "search".to_owned(),
+            query_text.to_owned(),
+            "--format".to_owned(),
+            "json".to_owned(),
+            "-n".to_owned(),
+            limit_str,
+            "--full-path".to_owned(),
+            "--line-numbers".to_owned(),
+        ],
+    };
+
+    if let Some(col) = collection.filter(|s| !s.is_empty()) {
+        args.push("-c".to_owned());
+        args.push(col.to_owned());
+    }
+    args
 }
 
 #[derive(Deserialize)]
@@ -287,14 +317,18 @@ fn build_semantic_query(query: &str) -> String {
     let intent = format!(
         "根据用户原始查询“{query}”检索直接相关段落，保持主题和语言，优先匹配同义表述及具体操作说明，避免无关解释。"
     );
-    format!(
-        "intent: {intent}\nlex: {}\nvec: {}",
-        expanded.lexical, expanded.vector
-    )
+    let mut lines = vec![format!("intent: {intent}")];
+    // Each `lex:` line becomes an independent RRF-fused ranked list; putting all
+    // synonyms on one `lex:` line would AND-require every word simultaneously.
+    for lex in expanded.lexical_queries {
+        lines.push(format!("lex: {lex}"));
+    }
+    lines.push(format!("vec: {}", expanded.vector));
+    lines.join("\n")
 }
 
 struct SemanticQueryExpansion {
-    lexical: String,
+    lexical_queries: Vec<String>,
     vector: String,
 }
 
@@ -333,43 +367,41 @@ fn semantic_query_expansion(query: &str) -> SemanticQueryExpansion {
     .iter()
     .any(|needle| normalized.contains(needle));
 
-    let (aliases, context) = if first_use {
+    let (aliases, context): (&[&str], &str) = if first_use {
         (
-            "第一次使用 初次使用 新手入门 新手上手 首次启动 入门指引 first use first-time use onboarding getting started".to_owned(),
-            "首次开始使用某个工具时的入门、初始化和设置步骤".to_owned(),
+            &["第一次使用", "初次使用", "新手入门", "onboarding"],
+            "首次开始使用某个工具时的入门、初始化和设置步骤",
         )
     } else if troubleshooting {
         (
-            "问题诊断 错误原因 修复方法 故障排除 troubleshooting debugging error diagnosis fixes"
-                .to_owned(),
-            "相关的问题诊断、错误原因、故障排除和修复步骤".to_owned(),
+            &["问题诊断", "故障排除", "错误原因", "troubleshooting"],
+            "相关的问题诊断、错误原因、故障排除和修复步骤",
         )
     } else if setup {
         (
-            "安装 配置 设置 接入 部署 setup configuration installation integration".to_owned(),
-            "相关的安装、配置、设置或接入步骤".to_owned(),
+            &["安装步骤", "配置指南", "接入方式", "setup"],
+            "相关的安装、配置、设置或接入步骤",
         )
     } else {
-        (String::new(), query.to_owned())
+        (&[], query)
     };
 
-    let aliases = aliases
-        .split_whitespace()
-        .filter(|alias| !normalized.contains(&alias.to_lowercase()))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let lexical = if aliases.is_empty() {
-        query.to_owned()
-    } else {
-        format!("{query} {aliases}")
-    };
+    let mut lexical_queries = vec![remove_unmatched_quotes(query)];
+    for alias in aliases {
+        let clean = remove_unmatched_quotes(alias);
+        if !normalized.contains(&clean.to_lowercase())
+            && !lexical_queries.iter().any(|existing| existing == &clean)
+        {
+            lexical_queries.push(clean);
+        }
+    }
     let vector = if context == query {
         query.to_owned()
     } else {
         format!("{query}；{context}")
     };
     SemanticQueryExpansion {
-        lexical: remove_unmatched_quotes(&lexical),
+        lexical_queries,
         vector: remove_unmatched_quotes(&vector),
     }
 }
@@ -754,14 +786,15 @@ mod tests {
     #[test]
     fn semantic_query_preserves_original_text_and_expands_common_intents() {
         let first_use = build_semantic_query("首次使用");
-        assert!(first_use.contains("lex: 首次使用 第一次使用"));
+        assert!(first_use.contains("\nlex: 首次使用\n"));
+        assert!(first_use.contains("\nlex: 第一次使用\n"));
+        assert!(first_use.contains("\nlex: onboarding\n"));
         assert!(first_use.contains("vec: 首次使用；首次开始使用某个工具"));
-        assert!(first_use.contains("onboarding"));
-        assert!(first_use.contains("首次使用"));
+        assert!(!first_use.contains("lex: 首次使用 第一次使用"));
 
         let troubleshooting = build_semantic_query("启动报错怎么排查");
-        assert!(troubleshooting.contains("故障排除"));
-        assert!(troubleshooting.contains("启动报错怎么排查"));
+        assert!(troubleshooting.contains("\nlex: 启动报错怎么排查\n"));
+        assert!(troubleshooting.contains("\nlex: 故障排除\n"));
 
         let generic = build_semantic_query("项目如何缓存结果");
         assert!(generic.contains("lex: 项目如何缓存结果"));
@@ -772,6 +805,29 @@ mod tests {
         assert!(unmatched_quote.contains("lex: how to use quotes"));
         assert!(unmatched_quote.contains("vec: how to use quotes"));
         assert!(unmatched_quote.contains("how to use \"quotes"));
+    }
+
+    #[test]
+    fn build_search_args_differentiates_all_four_modes() {
+        let bm25 = build_search_args("UTM", "search", 10, Some("notes"));
+        assert_eq!(bm25[0], "search");
+        assert_eq!(bm25[1], "UTM");
+        assert!(bm25.windows(2).any(|w| w == ["-c", "notes"]));
+
+        let vsearch = build_search_args("如何追踪渠道", "vsearch", 15, None);
+        assert_eq!(vsearch[0], "vsearch");
+        assert!(!vsearch[1].contains("lex:"));
+        assert!(vsearch.windows(2).any(|w| w == ["--min-score", "0.15"]));
+
+        let fast = build_search_args("首次使用", "query_fast", 20, None);
+        assert_eq!(fast[0], "query");
+        assert!(fast.iter().any(|arg| arg == "--no-rerank"));
+        assert!(!fast.iter().any(|arg| arg == "--candidate-limit"));
+
+        let deep = build_search_args("首次使用", "query", 20, None);
+        assert_eq!(deep[0], "query");
+        assert!(deep.windows(2).any(|w| w == ["--candidate-limit", "80"]));
+        assert!(!deep.iter().any(|arg| arg == "--no-rerank"));
     }
 
     #[test]

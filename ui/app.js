@@ -25,7 +25,7 @@
       mode_bm25: "按关键词找 · 极速检索 (BM25 · 无需模型)",
       mode_fast_hybrid: "关键词+意思 · 快速混合 (需向量，不做深度精排)",
       mode_hybrid: "关键词+意思结合 · 混合精排 (需模型，深度重排可能较慢)",
-      mode_vec: "按意思找 · 语义检索+关键词定位 (需模型，准确优先，可能较慢)",
+      mode_vec: "按意思找 · 纯语义向量 (需先拉模型并建向量)",
       all_collections: "全部集合",
       btn_search: "检索",
       searching_deep: "正在对更多候选片段进行本地精排，可能需要一些时间…",
@@ -36,6 +36,9 @@
       preview_heading: "文档全文预览",
       btn_raw: "源码 / 渲染",
       btn_copy_uri: "复制 URI",
+      find_in_doc_placeholder: "页内定位词 (Ctrl+F)...",
+      btn_match_prev: "↑ 上一条",
+      btn_match_next: "↓ 下一条",
       preview_empty: "点击左侧命中条目即可查看文档原文（原文件仍在原目录，可用 Typora 等继续编辑）。",
       add_col_heading: "添加资料文件夹",
       add_col_desc: "默认读取 .md 笔记，原文件不会被移动或改动；若需索引代码，请在下方填写文件筛选规则。暂不直接解析 Word、PDF、图片或扫描件。",
@@ -101,7 +104,7 @@
       mode_bm25: "By Keyword · Fast Search (BM25 · No Model)",
       mode_fast_hybrid: "Keyword + Meaning · Fast Hybrid (Vectors, no deep rerank)",
       mode_hybrid: "Keyword + Meaning · Deep Hybrid (Models; reranking may take longer)",
-      mode_vec: "By Meaning · Semantic Search + Keyword Anchoring (Models, accuracy-first; may be slower)",
+      mode_vec: "By Meaning · Vector Similarity (Requires embedded vectors)",
       all_collections: "All Collections",
       btn_search: "Search",
       searching_deep: "Reranking local candidate passages; this may take a while…",
@@ -112,6 +115,9 @@
       preview_heading: "Document Viewer",
       btn_raw: "Raw / Rendered",
       btn_copy_uri: "Copy URI",
+      find_in_doc_placeholder: "Find in file (Ctrl+F)...",
+      btn_match_prev: "↑ Prev",
+      btn_match_next: "↓ Next",
       preview_empty: "Click any hit on the left to read the original content (files stay in place for editing).",
       add_col_heading: "Add Folder Collection",
       add_col_desc: "Defaults to .md notes without moving or modifying files; specify a glob mask for code files. Word, PDF, images, and scans are not directly parsed.",
@@ -159,6 +165,10 @@
     rawMode: false,
     currentDoc: null,
     currentHitLine: null,
+    lastQuery: "",
+    lastHits: [],
+    docMatches: [],
+    activeMatchIdx: -1,
     loadToken: 0,
     lastData: null,
     sse: null
@@ -216,28 +226,185 @@
       .replace(/"/g, "&quot;");
   }
 
+  function normalizeFileKey(uri) {
+    return String(uri || "").split("?")[0].replace(/\\/g, "/").toLowerCase();
+  }
+
+  function extractSearchTokens(queryText) {
+    const raw = String(queryText || "").trim();
+    if (!raw) return [];
+    const cleaned = raw.replace(/\b(?:intent|lex|vec|hyde):/gi, " ");
+    const tokens = [];
+    // Quoted phrases first
+    const phraseRe = /"([^"]+)"/g;
+    let m;
+    while ((m = phraseRe.exec(cleaned)) !== null) {
+      const p = m[1].trim();
+      if (p) tokens.push(p);
+    }
+    const stripped = cleaned.replace(phraseRe, " ");
+    for (const part of stripped.split(/[\s,，。；;、（）()\[\]【】]+/)) {
+      const t = part.trim();
+      if (!t || t.startsWith("-")) continue;
+      if (t.length >= 2 || /[\u4e00-\u9fff]/.test(t)) {
+        tokens.push(t);
+      }
+    }
+    const seen = new Set();
+    return tokens.filter((t) => {
+      const k = t.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }
+
+  function computeDocMatches(body, fileUri, primaryHitLine, findText, includeHitAnchors) {
+    const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
+    const lineSet = new Set();
+
+    if (includeHitAnchors) {
+      if (Number.isInteger(primaryHitLine) && primaryHitLine > 0) {
+        lineSet.add(primaryHitLine);
+      }
+      const key = normalizeFileKey(fileUri);
+      for (const h of state.lastHits || []) {
+        if (normalizeFileKey(h.file) === key && Number.isInteger(h.line) && h.line > 0) {
+          lineSet.add(h.line);
+        }
+      }
+    }
+
+    const trimmed = String(findText || "").trim();
+    const tokens = extractSearchTokens(trimmed);
+    const literalNeedle = trimmed.toLowerCase();
+    const matchTokens = literalNeedle ? [trimmed, ...tokens] : tokens;
+
+    if (matchTokens.length) {
+      const lowerTokens = Array.from(new Set(matchTokens.map((t) => t.toLowerCase())));
+      // Prefer exact full-string line matches first; if none exist (e.g. semantic sentence), fall back to tokens
+      let exactCount = 0;
+      if (literalNeedle) {
+        lines.forEach((line, idx) => {
+          if (line.toLowerCase().includes(literalNeedle)) {
+            lineSet.add(idx + 1);
+            exactCount++;
+          }
+        });
+      }
+      if (exactCount === 0 && lowerTokens.length) {
+        lines.forEach((line, idx) => {
+          const low = line.toLowerCase();
+          if (lowerTokens.some((tok) => tok.length >= 2 && low.includes(tok))) {
+            lineSet.add(idx + 1);
+          }
+        });
+      }
+    }
+
+    const sorted = Array.from(lineSet)
+      .filter((n) => n >= 1 && n <= Math.max(1, lines.length))
+      .sort((a, b) => a - b);
+
+    state.docMatches = sorted;
+    if (!sorted.length) {
+      state.activeMatchIdx = -1;
+    } else if (Number.isInteger(primaryHitLine) && sorted.includes(primaryHitLine)) {
+      state.activeMatchIdx = sorted.indexOf(primaryHitLine);
+    } else {
+      state.activeMatchIdx = 0;
+    }
+    state.currentHitLine = state.activeMatchIdx >= 0 ? sorted[state.activeMatchIdx] : null;
+  }
+
+  function highlightEscapedText(rawText, tokens) {
+    const escaped = escapeHtml(rawText);
+    if (!tokens || !tokens.length) return escaped || " ";
+    const sorted = Array.from(new Set(tokens.map((t) => escapeHtml(t)).filter((t) => t.length >= 2)))
+      .sort((a, b) => b.length - a.length);
+    if (!sorted.length) return escaped || " ";
+    const pattern = new RegExp(`(${sorted.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+    return (escaped || " ").replace(pattern, '<mark class="inline-hit">$1</mark>');
+  }
+
+  function updateFindBarUi() {
+    const bar = $("#preview-findbar");
+    if (!state.currentDoc) {
+      bar.classList.add("hidden");
+      return;
+    }
+    bar.classList.remove("hidden");
+    const total = state.docMatches.length;
+    const current = state.activeMatchIdx >= 0 ? state.activeMatchIdx + 1 : 0;
+    $("#preview-match-counter").textContent = `${current} / ${total}`;
+    const hasNav = total > 1;
+    $("#btn-match-prev").disabled = !hasNav;
+    $("#btn-match-next").disabled = !hasNav;
+  }
+
   function renderLineNumberedCode(text, firstLine = 1, className = "") {
     const normalized = String(text || "").replace(/\r\n/g, "\n");
     const content = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
     const lines = content ? content.split("\n") : [""];
+    const matchSet = new Set(state.docMatches);
+    const tokens = extractSearchTokens($("#preview-find-input")?.value || "");
     const rows = lines.map((line, index) => {
       const lineNumber = firstLine + index;
-      return `<span class="line-row" data-line="${lineNumber}"><span class="line-no" aria-hidden="true">${lineNumber}</span><span class="line-text">${escapeHtml(line) || " "}</span></span>`;
+      const isActive = lineNumber === state.currentHitLine;
+      const isMatch = matchSet.has(lineNumber);
+      const cls = isActive ? "line-row hit-line" : (isMatch ? "line-row match-line" : "line-row");
+      const rendered = highlightEscapedText(line, tokens);
+      return `<span class="${cls}" data-line="${lineNumber}"><span class="line-no" aria-hidden="true">${lineNumber}</span><span class="line-text">${rendered}</span></span>`;
     }).join("");
     return `<pre class="line-code ${className}"><code>${rows}</code></pre>`;
   }
 
+  function findTargetElementForLine(box, line) {
+    if (!Number.isInteger(line) || line < 1) return null;
+    const exact = box.querySelector(`.line-row[data-line="${line}"], .md-block[data-line="${line}"]`);
+    if (exact) return exact;
+    // In rendered Markdown mode, a hit line may sit inside a multi-line block starting earlier
+    const blocks = Array.from(box.querySelectorAll(".md-block[data-line]"));
+    let best = null;
+    for (const blk of blocks) {
+      const start = Number(blk.getAttribute("data-line"));
+      if (start <= line) best = blk;
+      else break;
+    }
+    return best;
+  }
+
+  function applyActiveMatchHighlight() {
+    const box = $("#preview-body");
+    box.querySelectorAll(".hit-line").forEach((el) => el.classList.remove("hit-line"));
+    box.querySelectorAll(".md-block.match-line").forEach((el) => el.classList.remove("match-line"));
+    if (!state.rawMode) {
+      for (const ln of state.docMatches) {
+        const blk = findTargetElementForLine(box, ln);
+        if (blk) blk.classList.add("match-line");
+      }
+    }
+    const active = findTargetElementForLine(box, state.currentHitLine);
+    if (active) {
+      active.classList.add("hit-line");
+      const boxRect = box.getBoundingClientRect();
+      const elRect = active.getBoundingClientRect();
+      const targetTop = elRect.top - boxRect.top + box.scrollTop - (box.clientHeight / 2) + (elRect.height / 2);
+      box.scrollTop = Math.max(0, targetTop);
+    }
+  }
+
   function scrollToHitLine() {
-    const line = Number(state.currentHitLine);
-    if (!Number.isInteger(line) || line < 1) return;
-    requestAnimationFrame(() => {
-      const box = $("#preview-body");
-      const row = box.querySelector(`.line-row[data-line="${line}"]`);
-      if (!row) return;
-      box.querySelectorAll(".line-row.hit-line").forEach((el) => el.classList.remove("hit-line"));
-      row.classList.add("hit-line");
-      row.scrollIntoView({ block: "center", inline: "nearest" });
-    });
+    requestAnimationFrame(() => applyActiveMatchHighlight());
+  }
+
+  function stepMatch(delta) {
+    if (!state.docMatches.length) return;
+    const len = state.docMatches.length;
+    state.activeMatchIdx = ((state.activeMatchIdx + delta) % len + len) % len;
+    state.currentHitLine = state.docMatches[state.activeMatchIdx];
+    updateFindBarUi();
+    applyActiveMatchHighlight();
   }
 
   // Lightweight zero-dependency Markdown renderer for local docs
@@ -247,40 +414,44 @@
     text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code, offset) => {
       const idx = blocks.length;
       const startLine = text.slice(0, offset).split("\n").length + 1;
-      blocks.push(renderLineNumberedCode(code, startLine, `lang-${escapeHtml(lang)}`));
+      blocks.push({ startLine, html: renderLineNumberedCode(code, startLine, `lang-${escapeHtml(lang)}`) });
       return `\uE000BLOCK_${idx}\uE001\n`;
     });
 
     const lines = text.split("\n");
     const out = [];
     let inList = false;
-    for (const rawLine of lines) {
+    lines.forEach((rawLine, idx) => {
+      const lineNo = idx + 1;
       let line = escapeHtml(rawLine);
       if (line.startsWith("\uE000BLOCK_")) {
         if (inList) { out.push("</ul>"); inList = false; }
         const m = line.match(/^\uE000BLOCK_(\d+)\uE001/);
-        if (m && blocks[Number(m[1])]) out.push(blocks[Number(m[1])]);
-        continue;
+        if (m && blocks[Number(m[1])]) {
+          const blk = blocks[Number(m[1])];
+          out.push(`<div class="md-block" data-line="${blk.startLine}">${blk.html}</div>`);
+        }
+        return;
       }
       const h = line.match(/^(#{1,4})\s+(.*)$/);
       if (h) {
         if (inList) { out.push("</ul>"); inList = false; }
-        out.push(`<h${h[1].length}>${inlineMd(h[2])}</h${h[1].length}>`);
-        continue;
+        out.push(`<h${h[1].length} class="md-block" data-line="${lineNo}">${inlineMd(h[2])}</h${h[1].length}>`);
+        return;
       }
       const li = line.match(/^\s*[-*]\s+(.*)$/);
       if (li) {
         if (!inList) { out.push("<ul>"); inList = true; }
-        out.push(`<li>${inlineMd(li[1])}</li>`);
-        continue;
+        out.push(`<li class="md-block" data-line="${lineNo}">${inlineMd(li[1])}</li>`);
+        return;
       }
       if (inList) { out.push("</ul>"); inList = false; }
       if (!line.trim()) {
         out.push("");
       } else {
-        out.push(`<p>${inlineMd(line)}</p>`);
+        out.push(`<p class="md-block" data-line="${lineNo}">${inlineMd(line)}</p>`);
       }
-    }
+    });
     if (inList) out.push("</ul>");
     return out.join("\n");
   }
@@ -305,18 +476,27 @@
 
   async function loadDoc(fileUri, line) {
     const token = ++state.loadToken;
-    state.currentHitLine = Number.isSafeInteger(line) && line > 0 ? line : null;
+    const hitLine = Number.isSafeInteger(line) && line > 0 ? line : null;
+    state.currentHitLine = hitLine;
     state.rawMode = true;
     $("#preview-title").textContent = fileUri;
+    $("#preview-findbar").classList.add("hidden");
     $("#preview-body").innerHTML = `<div class="empty-state">Loading...</div>`;
     try {
       const res = await api(`/api/doc?path=${encodeURIComponent(fileUri)}`);
       if (token !== state.loadToken) return;
       state.currentDoc = res.doc;
+      const findInput = $("#preview-find-input");
+      findInput.value = state.lastQuery || "";
+      computeDocMatches(state.currentDoc.body, fileUri, hitLine, findInput.value, true);
+      updateFindBarUi();
       renderPreview();
     } catch (err) {
       if (token !== state.loadToken) return;
       state.currentDoc = null;
+      state.docMatches = [];
+      state.activeMatchIdx = -1;
+      updateFindBarUi();
       $("#preview-body").innerHTML = `<div class="empty-state">${escapeHtml(err.message)}</div>`;
     }
   }
@@ -548,7 +728,7 @@
       const btn = $("#btn-search");
       btn.disabled = true;
       const t0 = performance.now();
-      $("#search-meta").textContent = ["query", "vsearch"].includes(mode)
+      $("#search-meta").textContent = mode === "query"
         ? I18N[state.lang].searching_deep
         : I18N[state.lang].searching_fast;
       try {
@@ -558,12 +738,26 @@
         });
         const elapsed = Math.round(performance.now() - t0);
         const hits = res.hits || [];
+        state.lastQuery = query;
+        state.lastHits = hits;
         state.currentDoc = null;
         state.currentHitLine = null;
+        state.docMatches = [];
+        state.activeMatchIdx = -1;
         state.loadToken += 1;
+        updateFindBarUi();
         $("#preview-body").innerHTML = `<div class="empty-state">${escapeHtml(I18N[state.lang].preview_empty)}</div>`;
         $("#results-count").textContent = `${hits.length}`;
-        $("#search-meta").textContent = `${res.mode.toUpperCase()} · ${res.warm ? "HTTP Warm" : "CLI"} · ${elapsed} ms`;
+        const modeLabels = {
+          search: state.lang === "zh" ? "BM25 关键词" : "BM25",
+          vsearch: state.lang === "zh" ? "纯语义向量" : "Vector",
+          query_fast: state.lang === "zh" ? "快速混合" : "Fast Hybrid",
+          query: state.lang === "zh" ? "深度混合精排" : "Deep Hybrid"
+        };
+        const modeLabel = modeLabels[res.mode] || res.mode.toUpperCase();
+        $("#search-meta").textContent = state.lang === "zh"
+          ? `${modeLabel} · ${hits.length} 条结果 · ${elapsed} ms`
+          : `${modeLabel} · ${hits.length} hit(s) · ${elapsed} ms`;
 
         const list = $("#results-list");
         if (!hits.length) {
@@ -600,6 +794,36 @@
     $("#btn-toggle-raw").addEventListener("click", () => {
       state.rawMode = !state.rawMode;
       renderPreview();
+    });
+
+    $("#btn-match-prev").addEventListener("click", () => stepMatch(-1));
+    $("#btn-match-next").addEventListener("click", () => stepMatch(1));
+
+    $("#preview-find-input").addEventListener("input", () => {
+      if (!state.currentDoc) return;
+      const val = $("#preview-find-input").value;
+      computeDocMatches(state.currentDoc.body, state.currentDoc.file, null, val, false);
+      updateFindBarUi();
+      renderPreview();
+    });
+
+    $("#preview-find-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        stepMatch(e.shiftKey ? -1 : 1);
+      }
+    });
+
+    $(".preview-pane").addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && state.currentDoc) {
+        e.preventDefault();
+        const inp = $("#preview-find-input");
+        inp.focus();
+        inp.select();
+      } else if (e.key === "F3" && state.currentDoc) {
+        e.preventDefault();
+        stepMatch(e.shiftKey ? -1 : 1);
+      }
     });
 
     $("#btn-copy-doc").addEventListener("click", async () => {
