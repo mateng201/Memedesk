@@ -23,6 +23,7 @@
       tab_doctor: "模型镜像 & 体检",
       search_placeholder: "搜文件正文里的关键词（如 UTM、函数名、报错原文）...",
       mode_bm25: "按关键词找 · 极速检索 (BM25 · 无需模型)",
+      mode_fast_hybrid: "关键词+意思 · 快速混合 (需向量，不做深度精排)",
       mode_hybrid: "关键词+意思结合 · 混合精排 (Query · 需模型)",
       mode_vec: "按意思找 · 语义向量 (VSearch · 需模型)",
       all_collections: "全部集合",
@@ -96,6 +97,7 @@
       tab_doctor: "Mirrors & Doctor",
       search_placeholder: "Search inside files (e.g. UTM, function names, error text)...",
       mode_bm25: "By Keyword · Fast Search (BM25 · No Model)",
+      mode_fast_hybrid: "Keyword + Meaning · Fast Hybrid (Vectors, no deep rerank)",
       mode_hybrid: "Keyword + Meaning · Hybrid (Query · Models)",
       mode_vec: "By Meaning · Semantic Vector (VSearch · Models)",
       all_collections: "All Collections",
@@ -152,6 +154,8 @@
     lang: "zh",
     rawMode: false,
     currentDoc: null,
+    currentHitLine: null,
+    loadToken: 0,
     lastData: null,
     sse: null
   };
@@ -208,14 +212,39 @@
       .replace(/"/g, "&quot;");
   }
 
+  function renderLineNumberedCode(text, firstLine = 1, className = "") {
+    const normalized = String(text || "").replace(/\r\n/g, "\n");
+    const content = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized;
+    const lines = content ? content.split("\n") : [""];
+    const rows = lines.map((line, index) => {
+      const lineNumber = firstLine + index;
+      return `<span class="line-row" data-line="${lineNumber}"><span class="line-no" aria-hidden="true">${lineNumber}</span><span class="line-text">${escapeHtml(line) || " "}</span></span>`;
+    }).join("");
+    return `<pre class="line-code ${className}"><code>${rows}</code></pre>`;
+  }
+
+  function scrollToHitLine() {
+    const line = Number(state.currentHitLine);
+    if (!Number.isInteger(line) || line < 1) return;
+    requestAnimationFrame(() => {
+      const box = $("#preview-body");
+      const row = box.querySelector(`.line-row[data-line="${line}"]`);
+      if (!row) return;
+      box.querySelectorAll(".line-row.hit-line").forEach((el) => el.classList.remove("hit-line"));
+      row.classList.add("hit-line");
+      row.scrollIntoView({ block: "center", inline: "nearest" });
+    });
+  }
+
   // Lightweight zero-dependency Markdown renderer for local docs
   function renderMarkdown(md) {
     const blocks = [];
     let text = String(md || "").replace(/\r\n/g, "\n");
-    text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code, offset) => {
       const idx = blocks.length;
-      blocks.push(`<pre><code class="lang-${escapeHtml(lang)}">${escapeHtml(code)}</code></pre>`);
-      return `@@BLOCK_${idx}@@`;
+      const startLine = text.slice(0, offset).split("\n").length + 1;
+      blocks.push(renderLineNumberedCode(code, startLine, `lang-${escapeHtml(lang)}`));
+      return `\uE000BLOCK_${idx}\uE001\n`;
     });
 
     const lines = text.split("\n");
@@ -223,10 +252,10 @@
     let inList = false;
     for (const rawLine of lines) {
       let line = escapeHtml(rawLine);
-      if (line.startsWith("@@BLOCK_")) {
+      if (line.startsWith("\uE000BLOCK_")) {
         if (inList) { out.push("</ul>"); inList = false; }
-        const m = line.match(/@@BLOCK_(\d+)@@/);
-        out.push(blocks[Number(m[1])]);
+        const m = line.match(/^\uE000BLOCK_(\d+)\uE001/);
+        if (m && blocks[Number(m[1])]) out.push(blocks[Number(m[1])]);
         continue;
       }
       const h = line.match(/^(#{1,4})\s+(.*)$/);
@@ -263,20 +292,27 @@
     const box = $("#preview-body");
     if (!state.currentDoc) return;
     if (state.rawMode) {
-      box.innerHTML = `<pre class="raw-code">${escapeHtml(state.currentDoc.body)}</pre>`;
+      box.innerHTML = renderLineNumberedCode(state.currentDoc.body, 1, "raw-code");
     } else {
       box.innerHTML = renderMarkdown(state.currentDoc.body);
     }
+    scrollToHitLine();
   }
 
-  async function loadDoc(fileUri) {
+  async function loadDoc(fileUri, line) {
+    const token = ++state.loadToken;
+    state.currentHitLine = Number.isInteger(Number(line)) ? Number(line) : null;
+    state.rawMode = true;
     $("#preview-title").textContent = fileUri;
     $("#preview-body").innerHTML = `<div class="empty-state">Loading...</div>`;
     try {
       const res = await api(`/api/doc?path=${encodeURIComponent(fileUri)}`);
+      if (token !== state.loadToken) return;
       state.currentDoc = res.doc;
       renderPreview();
     } catch (err) {
+      if (token !== state.loadToken) return;
+      state.currentDoc = null;
       $("#preview-body").innerHTML = `<div class="empty-state">${escapeHtml(err.message)}</div>`;
     }
   }
@@ -515,6 +551,10 @@
         });
         const elapsed = Math.round(performance.now() - t0);
         const hits = res.hits || [];
+        state.currentDoc = null;
+        state.currentHitLine = null;
+        state.loadToken += 1;
+        $("#preview-body").innerHTML = `<div class="empty-state">${escapeHtml(I18N[state.lang].preview_empty)}</div>`;
         $("#results-count").textContent = `${hits.length}`;
         $("#search-meta").textContent = `${res.mode.toUpperCase()} · ${res.warm ? "HTTP Warm" : "CLI"} · ${elapsed} ms`;
 
@@ -536,7 +576,8 @@
             card.addEventListener("click", () => {
               $$(".hit-card").forEach((c) => c.classList.remove("selected"));
               card.classList.add("selected");
-              loadDoc(card.getAttribute("data-file"));
+              const hit = hits[Number(card.getAttribute("data-idx"))];
+              loadDoc(card.getAttribute("data-file"), hit && hit.line);
             });
           });
         }

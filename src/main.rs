@@ -20,7 +20,11 @@ use crate::engine::{AppState, stop_mcp_http};
 struct UiAssets;
 
 #[derive(Parser, Debug)]
-#[command(name = "meme-desk", version, about = "Zero-CLI-threshold WebUI & MCP launcher for qntx/meme")]
+#[command(
+    name = "meme-desk",
+    version,
+    about = "Zero-CLI-threshold WebUI & MCP launcher for qntx/meme"
+)]
 struct Cli {
     /// Port to serve the MemeDesk WebUI
     #[arg(long, default_value_t = 8182)]
@@ -41,7 +45,11 @@ struct Cli {
 
 async fn static_handler(uri: Uri) -> Response {
     let raw_path = uri.path().trim_start_matches('/');
-    let path = if raw_path.is_empty() { "index.html" } else { raw_path };
+    let path = if raw_path.is_empty() {
+        "index.html"
+    } else {
+        raw_path
+    };
     match UiAssets::get(path) {
         Some(content) => {
             let mime = match path.rsplit('.').next() {

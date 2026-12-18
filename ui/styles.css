@@ -524,7 +524,7 @@ select:focus {
   background: #080d16;
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 10px;
+  padding: 0;
   overflow-x: auto;
   font-family: var(--mono);
   font-size: 12.5px;
@@ -554,8 +554,43 @@ select:focus {
   margin: 0;
   font-family: var(--mono);
   font-size: 12.5px;
-  white-space: pre-wrap;
-  word-break: break-word;
+}
+
+.line-code {
+  margin: 0;
+  min-width: max-content;
+  white-space: pre;
+  word-break: normal;
+}
+
+.line-code code {
+  display: block;
+  padding: 10px 0;
+}
+
+.line-row {
+  display: block;
+  min-height: 1.5em;
+  padding-right: 12px;
+}
+
+.line-row.hit-line {
+  background: rgba(250, 204, 21, 0.22);
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+
+.line-no {
+  display: inline-block;
+  width: 4.5em;
+  margin-right: 1em;
+  padding-left: 10px;
+  color: #64748b;
+  text-align: right;
+  user-select: none;
+}
+
+.line-text {
+  white-space: pre;
 }
 
 /* Forms & Collections */

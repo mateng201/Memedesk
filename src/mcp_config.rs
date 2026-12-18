@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::engine::atomic_write;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ClientTargetInfo {
     pub id: String,
@@ -38,7 +40,10 @@ pub fn detect_client_paths() -> Vec<(&'static str, &'static str, Option<PathBuf>
 
     let antigravity = home.as_ref().map(|h| {
         let v2_dir = h.join(".gemini").join("config");
-        let legacy = h.join(".gemini").join("antigravity").join("mcp_config.json");
+        let legacy = h
+            .join(".gemini")
+            .join("antigravity")
+            .join("mcp_config.json");
         if v2_dir.is_dir() || !legacy.exists() {
             v2_dir.join("mcp_config.json")
         } else {
@@ -66,7 +71,10 @@ pub fn build_meme_server_entry(
         })
     } else {
         let mut args: Vec<String> = Vec::new();
-        if let Some(idx) = index_name.map(str::trim).filter(|s| !s.is_empty() && *s != "index") {
+        if let Some(idx) = index_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "index")
+        {
             args.push("--index".to_owned());
             args.push(idx.to_owned());
         }
@@ -108,9 +116,7 @@ pub fn is_meme_configured(path: &Path) -> bool {
     let Ok(val) = serde_json::from_str::<Value>(&raw) else {
         return false;
     };
-    val.get("mcpServers")
-        .and_then(|s| s.get("meme"))
-        .is_some()
+    val.get("mcpServers").and_then(|s| s.get("meme")).is_some()
 }
 
 pub fn list_client_targets(
@@ -119,7 +125,8 @@ pub fn list_client_targets(
     use_hf_mirror: bool,
     index_name: Option<&str>,
 ) -> Vec<ClientTargetInfo> {
-    let snippet_stdio = build_client_snippet("stdio", meme_bin, http_port, use_hf_mirror, index_name);
+    let snippet_stdio =
+        build_client_snippet("stdio", meme_bin, http_port, use_hf_mirror, index_name);
     let snippet_http = build_client_snippet("http", meme_bin, http_port, use_hf_mirror, index_name);
 
     detect_client_paths()
@@ -149,7 +156,14 @@ pub fn write_meme_config_to_file(
     use_hf_mirror: bool,
     index_name: Option<&str>,
 ) -> Result<Option<PathBuf>, String> {
+    if !matches!(transport, "stdio" | "http") {
+        return Err("Transport must be stdio or http".to_owned());
+    }
     let mut root: Value = if path.is_file() {
+        let metadata = std::fs::metadata(path).map_err(|e| format!("inspect config: {e}"))?;
+        if metadata.len() > 4 * 1024 * 1024 {
+            return Err("Existing config exceeds the 4 MiB safety limit".to_owned());
+        }
         let raw = std::fs::read_to_string(path).map_err(|e| format!("read config: {e}"))?;
         if raw.trim().is_empty() {
             json!({})
@@ -165,6 +179,13 @@ pub fn write_meme_config_to_file(
         .as_object_mut()
         .ok_or_else(|| "Root JSON value must be an object".to_owned())?;
 
+    let servers_val = root_obj
+        .entry("mcpServers")
+        .or_insert_with(|| Value::Object(Map::new()));
+    let servers_obj = servers_val
+        .as_object_mut()
+        .ok_or_else(|| "`mcpServers` in existing config is not an object".to_owned())?;
+
     let backup_path = if path.is_file() {
         let bak = path.with_extension("json.bak");
         std::fs::copy(path, &bak).map_err(|e| format!("backup failed: {e}"))?;
@@ -176,18 +197,12 @@ pub fn write_meme_config_to_file(
         None
     };
 
-    let servers_val = root_obj
-        .entry("mcpServers")
-        .or_insert_with(|| Value::Object(Map::new()));
-    let servers_obj = servers_val
-        .as_object_mut()
-        .ok_or_else(|| "`mcpServers` in existing config is not an object".to_owned())?;
-
     let entry = build_meme_server_entry(transport, meme_bin, http_port, use_hf_mirror, index_name);
     servers_obj.insert("meme".to_owned(), entry);
 
     let pretty = serde_json::to_string_pretty(&root).map_err(|e| format!("serialize: {e}"))?;
-    std::fs::write(path, format!("{pretty}\n")).map_err(|e| format!("write config: {e}"))?;
+    atomic_write(path, format!("{pretty}\n").as_bytes())
+        .map_err(|e| format!("write config: {e}"))?;
     Ok(backup_path)
 }
 
@@ -207,16 +222,25 @@ mod tests {
         )
         .unwrap();
 
-        let bak =
-            write_meme_config_to_file(&cfg, "stdio", "C:\\bin\\meme.exe", 8181, true, Some("notes"))
-                .unwrap();
+        let bak = write_meme_config_to_file(
+            &cfg,
+            "stdio",
+            "C:\\bin\\meme.exe",
+            8181,
+            true,
+            Some("notes"),
+        )
+        .unwrap();
         assert!(bak.is_some());
         assert!(bak.unwrap().is_file());
 
         let updated: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
         assert_eq!(updated["theme"], "dark");
         assert_eq!(updated["mcpServers"]["other"]["command"], "echo");
-        assert_eq!(updated["mcpServers"]["meme"]["command"], "C:\\bin\\meme.exe");
+        assert_eq!(
+            updated["mcpServers"]["meme"]["command"],
+            "C:\\bin\\meme.exe"
+        );
         assert_eq!(
             updated["mcpServers"]["meme"]["args"],
             json!(["--index", "notes", "mcp"])
@@ -226,6 +250,18 @@ mod tests {
             "https://hf-mirror.com"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_mcp_transport_does_not_modify_config() {
+        let dir = std::env::temp_dir().join(format!("memedesk-invalid-mcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("mcp.json");
+        std::fs::write(&cfg, "{\"keep\":true}").unwrap();
+        assert!(write_meme_config_to_file(&cfg, "invalid", "meme", 8181, false, None).is_err());
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "{\"keep\":true}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

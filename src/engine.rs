@@ -8,13 +8,17 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::BufReader;
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, broadcast};
 
 const OFFICIAL_VERSION: &str = "1.0.0";
 const DEFAULT_HF_MIRROR: &str = "https://hf-mirror.com";
 const MAX_TASK_LOGS: usize = 300;
+const MAX_TASK_LOG_LINE_BYTES: usize = 16 * 1024;
+const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_ENGINE_DOWNLOAD_BYTES: usize = 128 * 1024 * 1024;
+const MAX_ENGINE_BINARY_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Milestones {
@@ -215,7 +219,66 @@ pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| format!("create config dir: {e}"))?;
     }
     let json = serde_json::to_string_pretty(settings).map_err(|e| format!("serialize: {e}"))?;
-    std::fs::write(path, json).map_err(|e| format!("write settings: {e}"))
+    atomic_write(path, json.as_bytes()).map_err(|e| format!("write settings: {e}"))
+}
+
+pub(crate) fn atomic_write(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let filename = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing filename"))?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp_path = path.with_file_name(format!(
+        ".{}.{}.{}.tmp",
+        filename.to_string_lossy(),
+        std::process::id(),
+        nonce
+    ));
+    let write_result = (|| {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        replace_file(&temp_path, path)
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&temp_path);
+    }
+    write_result
+}
+
+#[cfg(not(windows))]
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to)
+}
+
+#[cfg(windows)]
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    };
+
+    let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: both paths are valid, nul-terminated UTF-16 strings kept alive for this call.
+    let result = unsafe {
+        MoveFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if result == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 /// Resolves the `meme` executable in priority order:
@@ -274,9 +337,8 @@ pub fn release_asset_info() -> Option<(&'static str, String)> {
         _ => return None,
     };
     let filename = format!("meme-{OFFICIAL_VERSION}-{target}.{ext}");
-    let url = format!(
-        "https://github.com/qntx/meme/releases/download/v{OFFICIAL_VERSION}/{filename}"
-    );
+    let url =
+        format!("https://github.com/qntx/meme/releases/download/v{OFFICIAL_VERSION}/{filename}");
     Some((ext, url))
 }
 
@@ -300,10 +362,24 @@ pub async fn download_official_engine(
     if !resp.status().is_success() {
         return Err(format!("Download failed with HTTP {}", resp.status()));
     }
-    let bytes = resp
-        .bytes()
+    if resp
+        .content_length()
+        .is_some_and(|length| length > MAX_ENGINE_DOWNLOAD_BYTES as u64)
+    {
+        return Err("Engine download exceeds the 128 MiB size limit".to_owned());
+    }
+    let mut response = resp;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|e| format!("Read download body failed: {e}"))?;
+        .map_err(|e| format!("Read download body failed: {e}"))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > MAX_ENGINE_DOWNLOAD_BYTES {
+            return Err("Engine download exceeds the 128 MiB size limit".to_owned());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
 
     let dest_dir = engine_cache_bin_dir();
     std::fs::create_dir_all(&dest_dir).map_err(|e| format!("create bin dir: {e}"))?;
@@ -311,44 +387,106 @@ pub async fn download_official_engine(
     if ext == "zip" {
         let reader = std::io::Cursor::new(bytes);
         let mut archive = zip::ZipArchive::new(reader).map_err(|e| format!("Invalid zip: {e}"))?;
+        if archive.len() > 10_000 {
+            return Err("Engine archive contains too many entries".to_owned());
+        }
         let mut found = None;
         for i in 0..archive.len() {
             let mut file = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
             let name = file.name().to_owned();
-            if name.ends_with("meme.exe") || name == "meme" {
-                let out_name = Path::new(&name)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("meme.exe");
-                let out_path = dest_dir.join(out_name);
-                let mut out_file = std::fs::File::create(&out_path)
-                    .map_err(|e| format!("create binary: {e}"))?;
-                std::io::copy(&mut file, &mut out_file)
-                    .map_err(|e| format!("write binary: {e}"))?;
+            let is_binary = Path::new(&name)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("meme.exe"));
+            if is_binary && !file.is_dir() && found.is_none() {
+                if file.size() > MAX_ENGINE_BINARY_BYTES as u64 {
+                    return Err("Engine binary exceeds the 64 MiB size limit".to_owned());
+                }
+                let out_path = dest_dir.join("meme.exe");
+                let mut binary = Vec::with_capacity(file.size() as usize);
+                std::io::Read::read_to_end(&mut file, &mut binary)
+                    .map_err(|e| format!("read binary from zip: {e}"))?;
+                atomic_write(&out_path, &binary).map_err(|e| format!("write binary: {e}"))?;
                 found = Some(out_path);
             }
         }
         found.ok_or_else(|| "Archive did not contain meme.exe".to_owned())
     } else {
-        let tar_path = dest_dir.join("meme_release.tar.gz");
+        let tar_path = dest_dir.join(format!(
+            "meme_release_{}_{}.tar.gz",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
         std::fs::write(&tar_path, &bytes).map_err(|e| format!("write tar.gz: {e}"))?;
-        let status = std::process::Command::new("tar")
-            .args(["-xzf"])
-            .arg(&tar_path)
-            .arg("-C")
-            .arg(&dest_dir)
-            .status()
-            .map_err(|e| format!("tar extract failed: {e}"))?;
+        // Stream only the expected executable entry; never extract arbitrary
+        // archive paths or links into the user's cache directory.
+        let extraction = async {
+            let listing = Command::new("tar")
+                .args(["-tzf"])
+                .arg(&tar_path)
+                .output()
+                .await
+                .map_err(|e| format!("tar listing failed: {e}"))?;
+            let listing_text = String::from_utf8_lossy(&listing.stdout);
+            let entry = listing_text
+                .lines()
+                .map(str::trim)
+                .find(|name| {
+                    Path::new(name).file_name().and_then(|file| file.to_str()) == Some("meme")
+                })
+                .ok_or_else(|| "Archive did not contain meme binary".to_owned())?;
+            let mut child = Command::new("tar")
+                .args(["-xOzf"])
+                .arg(&tar_path)
+                .arg("--")
+                .arg(entry)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|e| format!("tar extraction failed: {e}"))?;
+            let Some(stdout) = child.stdout.take() else {
+                return Err("tar extraction did not provide output".to_owned());
+            };
+            use tokio::io::AsyncReadExt;
+            let mut binary = Vec::new();
+            let mut limited_stdout = stdout.take((MAX_ENGINE_BINARY_BYTES + 1) as u64);
+            limited_stdout
+                .read_to_end(&mut binary)
+                .await
+                .map_err(|e| format!("read extracted binary: {e}"))?;
+            if binary.len() > MAX_ENGINE_BINARY_BYTES {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err("Engine binary exceeds the 64 MiB size limit".to_owned());
+            }
+            let status = child
+                .wait()
+                .await
+                .map_err(|e| format!("wait for tar extraction: {e}"))?;
+            if !status.success() {
+                return Err("Archive did not contain a readable meme binary".to_owned());
+            }
+            if binary.is_empty() {
+                return Err("Extracted meme binary is empty".to_owned());
+            }
+            Ok::<_, String>(binary)
+        }
+        .await;
         let _ = std::fs::remove_file(&tar_path);
-        if !status.success() {
-            return Err("tar extraction returned non-zero status".to_owned());
-        }
+        let binary = extraction?;
         let bin = dest_dir.join("meme");
-        if bin.is_file() {
-            Ok(bin)
-        } else {
-            Err("Extracted archive missing meme binary".to_owned())
+        atomic_write(&bin, &binary).map_err(|e| format!("write binary: {e}"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("set executable permission: {e}"))?;
         }
+        Ok(bin)
     }
 }
 
@@ -380,16 +518,103 @@ pub async fn run_capture(
     settings: &Settings,
     args: &[&str],
 ) -> Result<(i32, String, String), String> {
-    let output = build_command(bin, settings, args)
+    let mut command = build_command(bin, settings, args);
+    command.kill_on_drop(true);
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()
-        .await
+        .spawn()
         .map_err(|e| format!("Failed to spawn meme: {e}"))?;
-    let code = output.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Missing meme stdout".to_owned())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "Missing meme stderr".to_owned())?;
+    let stdout_task = tokio::spawn(read_bounded(stdout, MAX_CAPTURE_BYTES));
+    let stderr_task = tokio::spawn(read_bounded(stderr, MAX_CAPTURE_BYTES));
+    let status = tokio::time::timeout(std::time::Duration::from_secs(300), child.wait())
+        .await
+        .map_err(|_| "Meme command timed out after 300 seconds".to_owned())?
+        .map_err(|e| format!("Failed waiting for meme: {e}"))?;
+    let (stdout, stdout_truncated) = stdout_task
+        .await
+        .map_err(|e| format!("Read meme stdout task failed: {e}"))?
+        .map_err(|e| format!("Read meme stdout failed: {e}"))?;
+    let (stderr, stderr_truncated) = stderr_task
+        .await
+        .map_err(|e| format!("Read meme stderr task failed: {e}"))?
+        .map_err(|e| format!("Read meme stderr failed: {e}"))?;
+    if stdout_truncated || stderr_truncated {
+        return Err("Meme command output exceeded the 16 MiB limit".to_owned());
+    }
+    let code = status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr).into_owned();
     Ok((code, stdout, stderr))
+}
+
+async fn read_bounded<R>(mut reader: R, limit: usize) -> std::io::Result<(Vec<u8>, bool)>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+
+    let mut output = Vec::with_capacity(limit.min(64 * 1024));
+    let mut chunk = [0_u8; 8192];
+    let mut truncated = false;
+    loop {
+        let count = reader.read(&mut chunk).await?;
+        if count == 0 {
+            break;
+        }
+        let remaining = limit.saturating_sub(output.len());
+        let kept = count.min(remaining);
+        output.extend_from_slice(&chunk[..kept]);
+        truncated |= kept < count;
+    }
+    Ok((output, truncated))
+}
+
+async fn read_task_line<R>(reader: &mut R) -> std::io::Result<Option<String>>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    use tokio::io::AsyncBufReadExt;
+
+    let mut bytes = Vec::with_capacity(512);
+    let mut truncated = false;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        let newline = available.iter().position(|byte| *byte == b'\n');
+        let consumed = newline.map_or(available.len(), |index| index + 1);
+        let remaining = MAX_TASK_LOG_LINE_BYTES.saturating_sub(bytes.len());
+        let kept = consumed.min(remaining);
+        bytes.extend_from_slice(&available[..kept]);
+        truncated |= kept < consumed;
+        reader.consume(consumed);
+        if newline.is_some() {
+            break;
+        }
+    }
+
+    while matches!(bytes.last(), Some(b'\n' | b'\r')) {
+        bytes.pop();
+    }
+    if truncated {
+        const MARKER: &[u8] = b" ... [line truncated]";
+        bytes.truncate(MAX_TASK_LOG_LINE_BYTES - MARKER.len());
+        bytes.extend_from_slice(MARKER);
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 pub async fn start_streaming_task(
@@ -399,8 +624,9 @@ pub async fn start_streaming_task(
 ) -> Result<u64, String> {
     let (bin, settings) = {
         let s = state.settings.lock().await.clone();
-        let b = resolve_meme_binary(&s)
-            .ok_or_else(|| "meme binary not found. Please install or download it first.".to_owned())?;
+        let b = resolve_meme_binary(&s).ok_or_else(|| {
+            "meme binary not found. Please install or download it first.".to_owned()
+        })?;
         (b, s)
     };
 
@@ -418,11 +644,35 @@ pub async fn start_streaming_task(
     };
 
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let mut child = build_command(&bin, &settings, &arg_refs)
+    let mut command = build_command(&bin, &settings, &arg_refs);
+    command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to start task: {e}"))?;
+        .kill_on_drop(true);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let message = format!("Failed to start task: {error}");
+            {
+                let mut task = state.task.lock().await;
+                if task.job_id == job_id {
+                    task.running = false;
+                    task.last_status = "error".to_owned();
+                    if task.logs.len() >= MAX_TASK_LOGS {
+                        task.logs.pop_front();
+                    }
+                    task.logs.push_back(message.clone());
+                }
+            }
+            let _ = state.task_tx.send(TaskEvent {
+                job_id,
+                kind,
+                status: "error".to_owned(),
+                line: message.clone(),
+            });
+            return Err(message);
+        }
+    };
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -449,8 +699,8 @@ pub async fn start_streaming_task(
         let k1 = kind.clone();
         let h_out = tokio::spawn(async move {
             if let Some(out) = stdout {
-                let mut lines = BufReader::new(out).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                let mut lines = BufReader::new(out);
+                while let Ok(Some(line)) = read_task_line(&mut lines).await {
                     push_line(Arc::clone(&s1), k1.clone(), job_id, line).await;
                 }
             }
@@ -460,8 +710,8 @@ pub async fn start_streaming_task(
         let k2 = kind.clone();
         let h_err = tokio::spawn(async move {
             if let Some(err) = stderr {
-                let mut lines = BufReader::new(err).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                let mut lines = BufReader::new(err);
+                while let Ok(Some(line)) = read_task_line(&mut lines).await {
                     push_line(Arc::clone(&s2), k2.clone(), job_id, line).await;
                 }
             }
@@ -474,7 +724,10 @@ pub async fn start_streaming_task(
         let ok = matches!(status, Ok(s) if s.success());
         let final_status = if ok { "done" } else { "error" };
         let summary_line = match status {
-            Ok(s) => format!("[{kind}] finished with exit code {}", s.code().unwrap_or(-1)),
+            Ok(s) => format!(
+                "[{kind}] finished with exit code {}",
+                s.code().unwrap_or(-1)
+            ),
             Err(e) => format!("[{kind}] wait failed: {e}"),
         };
 
@@ -506,8 +759,7 @@ pub async fn start_streaming_task(
 pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
     let (bin, settings) = {
         let s = state.settings.lock().await.clone();
-        let b = resolve_meme_binary(&s)
-            .ok_or_else(|| "meme binary not found".to_owned())?;
+        let b = resolve_meme_binary(&s).ok_or_else(|| "meme binary not found".to_owned())?;
         (b, s)
     };
     let port = settings.mcp_port;
@@ -525,8 +777,12 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
             &settings,
             &["mcp", "--http", "--port", &port_str, "--host", "127.0.0.1"],
         );
-        cmd.stdout(Stdio::null()).stderr(Stdio::null());
-        let child = cmd.spawn().map_err(|e| format!("Failed to start MCP HTTP server: {e}"))?;
+        cmd.stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to start MCP HTTP server: {e}"))?;
         mcp.child = Some(child);
         mcp.port = port;
         mcp.started_at = Some(Instant::now());
@@ -535,12 +791,26 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
     // Briefly poll /health up to 3s so the caller knows it's ready
     let health_url = format!("http://127.0.0.1:{port}/health");
     for _ in 0..15 {
-        if state.http.get(&health_url).send().await.is_ok_and(|r| r.status().is_success()) {
+        if state
+            .http
+            .get(&health_url)
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+        {
             return Ok(port);
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
-    Ok(port)
+    let mut mcp = state.mcp.lock().await;
+    if let Some(mut child) = mcp.child.take() {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+    }
+    mcp.started_at = None;
+    Err(format!(
+        "MCP HTTP server did not become healthy on port {port}"
+    ))
 }
 
 pub async fn stop_mcp_http(state: &AppState) -> Result<bool, String> {
@@ -591,7 +861,10 @@ pub fn parse_collections(stdout: &str) -> Vec<CollectionInfo> {
     for raw_line in stdout.lines() {
         let line = raw_line.trim_end();
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with("Collections (") || trimmed.starts_with("No collections") {
+        if trimmed.is_empty()
+            || trimmed.starts_with("Collections (")
+            || trimmed.starts_with("No collections")
+        {
             continue;
         }
         if !line.starts_with(' ') && trimmed.contains(" (meme://") && trimmed.ends_with(')') {
@@ -641,7 +914,9 @@ pub fn parse_status(stdout: &str) -> StatusSummary {
             summary.vectors_embedded = extract_first_usize(v);
         } else if let Some(v) = t.strip_prefix("Pending:") {
             summary.pending_vectors = extract_first_usize(v);
-        } else if let Some(v) = t.strip_prefix("Updated:") && summary.updated_ago.is_empty() {
+        } else if let Some(v) = t.strip_prefix("Updated:")
+            && summary.updated_ago.is_empty()
+        {
             summary.updated_ago = v.trim().to_owned();
         } else if let Some(v) = t.strip_prefix("Status:") {
             summary.ast_status = v.trim().to_owned();
@@ -665,19 +940,41 @@ pub fn parse_search_json(stdout: &str) -> Result<Vec<SearchHit>, String> {
     }
     let val: serde_json::Value =
         serde_json::from_str(trimmed).map_err(|e| format!("Invalid meme JSON output: {e}"))?;
-    let arr = val
-        .as_array()
-        .ok_or_else(|| "Expected JSON array from meme".to_owned())?;
-    let mut hits = Vec::with_capacity(arr.len());
-    for row in arr {
-        let docid = row.get("docid").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+    let rows: Vec<&serde_json::Value> = match &val {
+        serde_json::Value::Array(rows) => rows.iter().collect(),
+        serde_json::Value::Object(object) => {
+            if let Some(rows) = object.get("results").and_then(serde_json::Value::as_array) {
+                rows.iter().collect()
+            } else if object.contains_key("file") {
+                vec![&val]
+            } else {
+                return Err("Expected a search hit or hit array from meme".to_owned());
+            }
+        }
+        _ => return Err("Expected a search hit or hit array from meme".to_owned()),
+    };
+    let mut hits = Vec::with_capacity(rows.len());
+    for row in rows {
+        let docid = row
+            .get("docid")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
         let score = row.get("score").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let file = row.get("file").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        let file = row
+            .get("file")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
         let line = row
             .get("line")
             .and_then(|v| v.as_u64())
             .and_then(|n| usize::try_from(n).ok());
-        let title = row.get("title").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+        let title = row
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_owned();
         let snippet = row
             .get("snippet")
             .and_then(|v| v.as_str())
@@ -696,29 +993,28 @@ pub fn parse_search_json(stdout: &str) -> Result<Vec<SearchHit>, String> {
 }
 
 pub fn parse_get_doc(file_req: &str, stdout: &str) -> DocContent {
-    let mut lines = stdout.lines();
+    let lines: Vec<&str> = stdout.lines().collect();
     let mut docid = String::new();
-    let mut body_lines = Vec::new();
-    let mut saw_sep = false;
-
-    if let Some(first) = lines.next() {
-        if let Some((_, id)) = first.split_once("  #") {
-            docid = format!("#{}", id.trim());
-        } else if !first.trim().is_empty() {
-            body_lines.push(first.to_owned());
-        }
+    if let Some(header) = lines.first()
+        && let Some((_, id)) = header.split_once("  #")
+    {
+        docid = format!("#{}", id.trim());
     }
 
-    for line in lines {
-        if !saw_sep && line.trim() == "---" {
-            saw_sep = true;
-            continue;
+    // The first section is command metadata and must not shift source line numbers.
+    let separator = lines.iter().position(|line| line.trim() == "---");
+    let content_start = separator.map_or(0, |index| {
+        let first_content = index + 1;
+        if lines.get(first_content).is_some_and(|line| line.is_empty()) {
+            first_content + 1
+        } else {
+            first_content
         }
-        if saw_sep && body_lines.is_empty() && line.trim().is_empty() {
-            continue;
-        }
-        let cleaned = strip_line_number_prefix(line);
-        body_lines.push(cleaned);
+    });
+    let content = &lines[content_start..];
+    let mut body_lines = Vec::with_capacity(content.len());
+    for line in content {
+        body_lines.push((*line).to_owned());
     }
 
     let line_count = body_lines.len();
@@ -728,16 +1024,6 @@ pub fn parse_get_doc(file_req: &str, stdout: &str) -> DocContent {
         body: body_lines.join("\n"),
         line_count,
     }
-}
-
-fn strip_line_number_prefix(line: &str) -> String {
-    if let Some((num_part, rest)) = line.split_once(": ")
-        && !num_part.is_empty()
-        && num_part.chars().all(|c| c.is_ascii_digit())
-    {
-        return rest.to_owned();
-    }
-    line.to_owned()
 }
 
 pub fn parse_doctor(stdout: &str) -> DoctorReport {
@@ -809,22 +1095,68 @@ mod tests {
     #[test]
     fn parses_search_hits_and_empty() {
         assert!(parse_search_json("No results found.").unwrap().is_empty());
-        let sample = r##"[{"docid":"#79ee0b","score":0.85,"file":"meme://notes/hello.md","line":3,"title":"hello","snippet":"world"}]"##;
-        let hits = parse_search_json(sample).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].docid, "#79ee0b");
-        assert_eq!(hits[0].line, Some(3));
+        assert!(parse_search_json("[]").unwrap().is_empty());
+        let row = r##"{"docid":"#79ee0b","score":0.85,"file":"meme://notes/hello.md","line":3,"title":"hello","snippet":"world"}"##;
+        let array = format!("[{row}]");
+        let wrapped = format!("{{\"results\":[{row}]}}");
+        for sample in [row.to_owned(), array, wrapped] {
+            let hits = parse_search_json(&sample).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].docid, "#79ee0b");
+            assert_eq!(hits[0].line, Some(3));
+        }
     }
 
     #[test]
     fn parses_doc_body_without_line_numbers() {
-        let sample = "meme://notes/hello.md  #79ee0b\n---\n\n1: # Hello\n2: World\n";
+        let sample = "meme://notes/hello.md  #79ee0b\n---\n\n# Hello\nWorld\n";
         let doc = parse_get_doc("meme://notes/hello.md", sample);
         assert_eq!(doc.docid, "#79ee0b");
         assert_eq!(doc.body, "# Hello\nWorld");
         assert_eq!(doc.line_count, 2);
     }
 
+    #[test]
+    fn path_only_get_header_does_not_shift_source_lines() {
+        let sample = "D:\\\\notes\\\\hello.md\n---\n\n# Hello\nWorld\n";
+        let doc = parse_get_doc("D:\\\\notes\\\\hello.md", sample);
+        assert_eq!(doc.body, "# Hello\nWorld");
+        assert_eq!(doc.line_count, 2);
+    }
+
+    #[test]
+    fn preserves_blank_first_source_line() {
+        let doc = parse_get_doc("notes.md", "notes.md\n---\n\n\n# Heading\n");
+        assert_eq!(doc.body, "\n# Heading");
+        assert_eq!(doc.line_count, 2);
+    }
+
+    #[test]
+    fn parses_single_search_object_and_results_wrapper() {
+        let hit = r#"{"file":"D:/notes/one.md","line":7,"score":0.9}"#;
+        assert_eq!(parse_search_json(hit).unwrap().len(), 1);
+        let wrapper = format!(r#"{{"results":[{hit}]}}"#);
+        let parsed = parse_search_json(&wrapper).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].line, Some(7));
+    }
+
+    #[test]
+    fn atomic_write_replaces_existing_file_completely() {
+        let path =
+            std::env::temp_dir().join(format!("memedesk-atomic-{}.json", std::process::id()));
+        std::fs::write(&path, "old").unwrap();
+        atomic_write(&path, b"new contents").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new contents");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn preserves_source_lines_that_look_like_cli_line_numbers() {
+        let sample = "notes.md\n---\n\n1: Heading\n2024: keep this prefix\n";
+        let doc = parse_get_doc("notes.md", sample);
+        assert_eq!(doc.body, "1: Heading\n2024: keep this prefix");
+    }
     #[test]
     fn parses_doctor_report() {
         let sample = "MEME Doctor\n✓ SQLite runtime: 3.54.1\n⚠ model cache: missing 3/3\nRecommended next steps\n  - Run `meme pull`\n";
@@ -833,5 +1165,43 @@ mod tests {
         assert_eq!(rep.checks[0].level, "ok");
         assert_eq!(rep.checks[1].level, "warn");
         assert_eq!(rep.next_steps, vec!["Run `meme pull`"]);
+    }
+
+    #[tokio::test]
+    async fn task_log_lines_are_bounded() {
+        let input = vec![b'x'; MAX_TASK_LOG_LINE_BYTES * 2];
+        let mut reader = BufReader::new(input.as_slice());
+        let line = read_task_line(&mut reader).await.unwrap().unwrap();
+        assert!(line.len() <= MAX_TASK_LOG_LINE_BYTES);
+        assert!(line.ends_with("[line truncated]"));
+        assert!(read_task_line(&mut reader).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn task_spawn_failure_recovers_running_state() {
+        let bin = std::env::temp_dir().join(format!(
+            "memedesk-invalid-engine-{}.exe",
+            std::process::id()
+        ));
+        std::fs::write(&bin, b"not an executable").unwrap();
+        let state = AppState::new(None, None);
+        state.settings.lock().await.custom_meme_bin = Some(bin.to_string_lossy().into_owned());
+
+        let result = start_streaming_task(
+            Arc::clone(&state),
+            "pull".to_owned(),
+            vec!["pull".to_owned()],
+        )
+        .await;
+        assert!(result.is_err());
+        let task = state.task.lock().await;
+        assert!(!task.running);
+        assert_eq!(task.last_status, "error");
+        assert!(
+            task.logs
+                .back()
+                .is_some_and(|line| line.contains("Failed to start task"))
+        );
+        let _ = std::fs::remove_file(bin);
     }
 }

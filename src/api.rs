@@ -3,20 +3,20 @@
 use std::convert::Infallible;
 use std::sync::Arc;
 
-use axum::extract::{Query, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Json, Response};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::engine::{
-    AppState, CollectionInfo, Settings, StatusSummary, check_mcp_health,
-    download_official_engine, parse_collections, parse_doctor, parse_get_doc, parse_search_json,
-    parse_status, resolve_meme_binary, run_capture, save_settings, start_mcp_http,
-    start_streaming_task, stop_mcp_http,
+    AppState, CollectionInfo, Settings, StatusSummary, check_mcp_health, download_official_engine,
+    parse_collections, parse_doctor, parse_get_doc, parse_search_json, parse_status,
+    resolve_meme_binary, run_capture, save_settings, start_mcp_http, start_streaming_task,
+    stop_mcp_http,
 };
 use crate::mcp_config;
 
@@ -49,10 +49,14 @@ pub async fn get_state(State(state): State<Arc<AppState>>) -> Response {
     let mut status = StatusSummary::default();
 
     if let Some(bin_path) = bin.as_deref() {
-        if let Ok((0, out, _)) = run_capture(bin_path, &settings, &["collection", "list"]).await {
+        let (collection_result, status_result) = tokio::join!(
+            run_capture(bin_path, &settings, &["collection", "list"]),
+            run_capture(bin_path, &settings, &["status"])
+        );
+        if let Ok((0, out, _)) = collection_result {
             collections = parse_collections(&out);
         }
-        if let Ok((0, out, _)) = run_capture(bin_path, &settings, &["status"]).await {
+        if let Ok((0, out, _)) = status_result {
             status = parse_status(&out);
         }
     }
@@ -93,6 +97,21 @@ pub async fn post_settings(
     State(state): State<Arc<AppState>>,
     Json(req): Json<UpdateSettingsReq>,
 ) -> Response {
+    if req
+        .index_name
+        .as_deref()
+        .is_some_and(|value| value.trim().len() > 128 || value.chars().any(char::is_control))
+        || req
+            .custom_meme_bin
+            .as_deref()
+            .is_some_and(|value| value.trim().len() > 4096 || value.chars().any(char::is_control))
+        || req
+            .lang
+            .as_deref()
+            .is_some_and(|value| !matches!(value, "zh" | "en"))
+    {
+        return err_json(StatusCode::BAD_REQUEST, "Settings contain an invalid value");
+    }
     let mut s = state.settings.lock().await;
     if let Some(v) = req.use_hf_mirror {
         s.use_hf_mirror = v;
@@ -107,11 +126,19 @@ pub async fn post_settings(
     }
     if let Some(v) = req.index_name {
         let t = v.trim();
-        s.index_name = if t.is_empty() { None } else { Some(t.to_owned()) };
+        s.index_name = if t.is_empty() {
+            None
+        } else {
+            Some(t.to_owned())
+        };
     }
     if let Some(v) = req.custom_meme_bin {
         let t = v.trim();
-        s.custom_meme_bin = if t.is_empty() { None } else { Some(t.to_owned()) };
+        s.custom_meme_bin = if t.is_empty() {
+            None
+        } else {
+            Some(t.to_owned())
+        };
     }
     if let Some(v) = req.lang {
         s.lang = v;
@@ -131,6 +158,13 @@ pub async fn post_engine_download(
     State(state): State<Arc<AppState>>,
     Json(req): Json<DownloadEngineReq>,
 ) -> Response {
+    if req
+        .mirror_prefix
+        .as_deref()
+        .is_some_and(|prefix| prefix.len() > 512 || prefix.chars().any(char::is_control))
+    {
+        return err_json(StatusCode::BAD_REQUEST, "Mirror prefix is invalid");
+    }
     match download_official_engine(&state.http, req.mirror_prefix.as_deref()).await {
         Ok(path) => Json(json!({ "ok": true, "path": path.display().to_string() })).into_response(),
         Err(e) => err_json(StatusCode::BAD_GATEWAY, e),
@@ -140,7 +174,7 @@ pub async fn post_engine_download(
 #[derive(Deserialize)]
 pub struct SearchReq {
     pub query: String,
-    pub mode: Option<String>, // "search" | "vsearch" | "query"
+    pub mode: Option<String>, // "search" | "vsearch" | "query_fast" | "query"
     pub collection: Option<String>,
     pub limit: Option<usize>,
 }
@@ -149,15 +183,18 @@ pub async fn post_search(
     State(state): State<Arc<AppState>>,
     Json(req): Json<SearchReq>,
 ) -> Response {
-    let query_text = req.query.trim();
-    if query_text.is_empty() {
-        return err_json(StatusCode::BAD_REQUEST, "Query cannot be empty");
+    if let Err(error) = validate_search_request(&req) {
+        return err_json(StatusCode::BAD_REQUEST, error);
     }
+    let query_text = req.query.trim();
     let mode = req.mode.as_deref().unwrap_or("search");
-    let subcmd = match mode {
-        "vsearch" => "vsearch",
-        "query" => "query",
-        _ => "search",
+    let limit = req.limit.unwrap_or(15);
+
+    let subcmd = if mode == "search" { "search" } else { "query" };
+    let query_arg = match mode {
+        "vsearch" => format!("vec: {query_text}"),
+        "query_fast" => format!("lex: {query_text}\nvec: {query_text}"),
+        _ => query_text.to_owned(),
     };
 
     let settings = state.settings.lock().await.clone();
@@ -165,44 +202,22 @@ pub async fn post_search(
         return err_json(StatusCode::PRECONDITION_FAILED, "meme binary not found");
     };
 
-    // Prefer warm REST endpoint on live MCP HTTP server for `vsearch`/`query` hybrid queries
-    if subcmd == "query" {
-        let (mcp_up, port, _) = check_mcp_health(&state).await;
-        if mcp_up {
-            let limit = req.limit.unwrap_or(15);
-            let mut body = json!({
-                "searches": [
-                    { "type": "lex", "query": query_text },
-                    { "type": "vec", "query": query_text }
-                ],
-                "limit": limit
-            });
-            if let Some(col) = req.collection.as_deref().filter(|s| !s.is_empty()) {
-                body["collections"] = json!([col]);
-            }
-            if let Ok(resp) = state
-                .http
-                .post(format!("http://127.0.0.1:{port}/query"))
-                .json(&body)
-                .send()
-                .await
-                && resp.status().is_success()
-                && let Ok(val) = resp.json::<Value>().await
-                && let Some(results) = val.get("results")
-                && let Ok(hits) = parse_search_json(&results.to_string())
-                && !hits.is_empty()
-            {
-                let mut s = state.settings.lock().await;
-                s.milestones.ran_search = true;
-                let _ = save_settings(&state.settings_path, &s);
-                return Json(json!({ "ok": true, "mode": mode, "warm": true, "hits": hits }))
-                    .into_response();
-            }
-        }
+    // Explicit query-document syntax preserves the user's wording and bypasses
+    // automatic expansion for semantic and fast hybrid searches.
+    let limit_str = limit.to_string();
+    let mut args: Vec<&str> = vec![
+        subcmd,
+        &query_arg,
+        "--format",
+        "json",
+        "-n",
+        &limit_str,
+        "--full-path",
+        "--line-numbers",
+    ];
+    if matches!(mode, "query_fast" | "vsearch") {
+        args.push("--no-rerank");
     }
-
-    let limit_str = req.limit.unwrap_or(15).to_string();
-    let mut args: Vec<&str> = vec![subcmd, query_text, "--format", "json", "-n", &limit_str];
     let col_owned;
     if let Some(col) = req.collection.as_deref().filter(|s| !s.is_empty()) {
         col_owned = col.to_owned();
@@ -237,13 +252,20 @@ pub struct DocQuery {
 }
 
 pub async fn get_doc(State(state): State<Arc<AppState>>, Query(q): Query<DocQuery>) -> Response {
+    if q.path.trim().is_empty() || q.path.len() > 4096 || q.path.chars().any(char::is_control) {
+        return err_json(StatusCode::BAD_REQUEST, "Document path is empty or invalid");
+    }
+    let doc_path = match normalize_document_path(q.path.trim()) {
+        Ok(path) => path,
+        Err(error) => return err_json(StatusCode::BAD_REQUEST, error),
+    };
     let settings = state.settings.lock().await.clone();
     let Some(bin) = resolve_meme_binary(&settings) else {
         return err_json(StatusCode::PRECONDITION_FAILED, "meme binary not found");
     };
-    match run_capture(&bin, &settings, &["get", q.path.trim()]).await {
+    match run_capture(&bin, &settings, &["get", &doc_path, "--no-line-numbers"]).await {
         Ok((0, out, _)) => {
-            let doc = parse_get_doc(q.path.trim(), &out);
+            let doc = parse_get_doc(&doc_path, &out);
             Json(json!({ "ok": true, "doc": doc })).into_response()
         }
         Ok((_, out, err)) => {
@@ -251,6 +273,89 @@ pub async fn get_doc(State(state): State<Arc<AppState>>, Query(q): Query<DocQuer
             err_json(StatusCode::NOT_FOUND, msg.trim().to_owned())
         }
         Err(e) => err_json(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+fn validate_search_request(req: &SearchReq) -> Result<(), &'static str> {
+    let query = req.query.trim();
+    if query.is_empty() {
+        return Err("Query cannot be empty");
+    }
+    if query.len() > 4096 || query.chars().any(char::is_control) {
+        return Err("Query must be a single line and at most 4096 bytes");
+    }
+    if req
+        .mode
+        .as_deref()
+        .is_some_and(|mode| !matches!(mode, "search" | "vsearch" | "query_fast" | "query"))
+    {
+        return Err("Unknown search mode");
+    }
+    if req.limit.is_some_and(|limit| !(1..=100).contains(&limit)) {
+        return Err("Search limit must be between 1 and 100");
+    }
+    if req
+        .collection
+        .as_deref()
+        .is_some_and(|name| name.trim().len() > 128 || name.chars().any(char::is_control))
+    {
+        return Err("Collection name is too long or invalid");
+    }
+    Ok(())
+}
+fn normalize_document_path(path: &str) -> Result<String, String> {
+    let decoded = if let Some(uri_path) = path.strip_prefix("meme://") {
+        let Some(decoded) = percent_decode(uri_path) else {
+            return Ok(path.to_owned());
+        };
+        let candidate = decoded.strip_prefix('/').unwrap_or(&decoded);
+        let bytes = candidate.as_bytes();
+        if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+            // Logical collection URIs still need the engine's document lookup.
+            return Ok(path.to_owned());
+        }
+        candidate.to_owned()
+    } else {
+        path.to_owned()
+    };
+
+    let path_buf = std::path::PathBuf::from(decoded);
+    let absolute = if path_buf.is_absolute() {
+        path_buf
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("Cannot resolve document path: {e}"))?
+            .join(path_buf)
+    };
+    // Resolve `./README.md` without canonicalizing: Windows canonicalization
+    // adds the `\\?\` extended prefix, which the engine CLI does not accept.
+    Ok(absolute.to_string_lossy().into_owned())
+}
+
+fn percent_decode(input: &str) -> Option<String> {
+    let bytes = input.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            let high = *bytes.get(index + 1)?;
+            let low = *bytes.get(index + 2)?;
+            decoded.push((hex_value(high)? << 4) | hex_value(low)?);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -266,8 +371,19 @@ pub async fn post_collection_add(
     Json(req): Json<AddCollectionReq>,
 ) -> Response {
     let path_str = req.path.trim();
-    if path_str.is_empty() {
+    if path_str.is_empty() || path_str.len() > 4096 || path_str.chars().any(char::is_control) {
         return err_json(StatusCode::BAD_REQUEST, "Folder path is required");
+    }
+    if req.name.as_deref().is_some_and(|v| v.trim().len() > 128)
+        || req
+            .mask
+            .as_deref()
+            .is_some_and(|v| v.len() > 512 || v.chars().any(char::is_control))
+    {
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "Collection name or file mask is invalid",
+        );
     }
     let settings = state.settings.lock().await.clone();
     let Some(bin) = resolve_meme_binary(&settings) else {
@@ -312,6 +428,15 @@ pub async fn post_collection_remove(
     State(state): State<Arc<AppState>>,
     Json(req): Json<RemoveCollectionReq>,
 ) -> Response {
+    if req.name.trim().is_empty()
+        || req.name.trim().len() > 128
+        || req.name.chars().any(char::is_control)
+    {
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "Collection name is empty or invalid",
+        );
+    }
     let settings = state.settings.lock().await.clone();
     let Some(bin) = resolve_meme_binary(&settings) else {
         return err_json(StatusCode::PRECONDITION_FAILED, "meme binary not found");
@@ -340,7 +465,12 @@ pub async fn post_task_run(
         "embed" => vec!["embed".to_owned()],
         "pull" => vec!["pull".to_owned(), "--progress".to_owned()],
         "cleanup" => vec!["cleanup".to_owned()],
-        other => return err_json(StatusCode::BAD_REQUEST, format!("Unknown task kind: {other}")),
+        other => {
+            return err_json(
+                StatusCode::BAD_REQUEST,
+                format!("Unknown task kind: {other}"),
+            );
+        }
     };
     match start_streaming_task(Arc::clone(&state), req.kind, args).await {
         Ok(job_id) => Json(json!({ "ok": true, "job_id": job_id })).into_response(),
@@ -412,6 +542,9 @@ pub async fn post_mcp_apply(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ApplyMcpReq>,
 ) -> Response {
+    if !matches!(req.transport.as_str(), "stdio" | "http") {
+        return err_json(StatusCode::BAD_REQUEST, "Transport must be stdio or http");
+    }
     let settings = state.settings.lock().await.clone();
     let meme_bin = resolve_meme_binary(&settings)
         .map_or_else(|| "meme".to_owned(), |p| p.display().to_string());
@@ -498,6 +631,7 @@ pub fn build_api_router(state: Arc<AppState>) -> axum::Router {
         .route("/api/mcp/apply", post(post_mcp_apply))
         .route("/api/skills/install", post(post_skill_install))
         .route("/api/doctor", get(get_doctor))
+        .layer(DefaultBodyLimit::max(64 * 1024))
         .with_state(state)
 }
 
@@ -508,14 +642,71 @@ mod tests {
     use axum::http::Request;
     use tower::ServiceExt;
 
+    #[test]
+    fn search_validation_enforces_mode_line_length_and_result_cap() {
+        let valid = SearchReq {
+            query: "首次使用".to_owned(),
+            mode: Some("query_fast".to_owned()),
+            collection: None,
+            limit: Some(100),
+        };
+        assert!(validate_search_request(&valid).is_ok());
+
+        let mut invalid = valid;
+        invalid.mode = Some("typo".to_owned());
+        assert_eq!(
+            validate_search_request(&invalid),
+            Err("Unknown search mode")
+        );
+        invalid.mode = Some("search".to_owned());
+        invalid.limit = Some(101);
+        assert_eq!(
+            validate_search_request(&invalid),
+            Err("Search limit must be between 1 and 100")
+        );
+        invalid.limit = Some(1);
+        invalid.query = "a\nb".to_owned();
+        assert!(validate_search_request(&invalid).is_err());
+    }
+
     #[tokio::test]
     async fn state_endpoint_returns_json() {
         let state = AppState::new(None, None);
         let app = build_api_router(state);
         let resp = app
-            .oneshot(Request::builder().uri("/api/state").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/api/state")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn decodes_encoded_windows_meme_paths_but_preserves_collection_uris() {
+        assert_eq!(
+            normalize_document_path("meme://notes/first%20use.md").unwrap(),
+            "meme://notes/first%20use.md"
+        );
+    }
+
+    #[test]
+    fn decodes_encoded_windows_meme_paths() {
+        let normalized =
+            normalize_document_path("meme://D%3A/Qntx/%E8%90%A5%E9%94%80/a%25b.md").unwrap();
+        assert!(
+            normalized.ends_with("Qntx/营销/a%b.md") || normalized.ends_with("Qntx\\营销\\a%b.md")
+        );
+        assert!(
+            normalize_document_path("meme:///C%3A/Notes/file.md")
+                .unwrap()
+                .ends_with("C:/Notes/file.md")
+                || normalize_document_path("meme:///C%3A/Notes/file.md")
+                    .unwrap()
+                    .ends_with("C:\\Notes\\file.md")
+        );
     }
 }

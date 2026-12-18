@@ -3,6 +3,13 @@ $ProgressPreference = "SilentlyContinue"
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
+$DistDir = Join-Path $Root "dist"
+$StageDir = Join-Path $DistDir "stage_build"
+$ZipPath = Join-Path $DistDir "MemeDesk-win64-portable.zip"
+
+if (-not (Test-Path -LiteralPath $DistDir -PathType Container)) {
+    throw "Distribution directory does not exist: $DistDir"
+}
 
 Write-Host "[1/4] Building meme-desk (release)..."
 cargo build --release
@@ -19,8 +26,13 @@ if (-not (Test-Path $CoreExe)) {
     throw "Missing core engine binary: $CoreExe"
 }
 
-$StageDir = Join-Path $Root "dist\stage_build"
 if (Test-Path $StageDir) {
+    $ResolvedStage = (Resolve-Path -LiteralPath $StageDir).Path
+    $ResolvedDist = (Resolve-Path -LiteralPath $DistDir).Path
+    $ResolvedStageParent = [System.IO.Path]::GetDirectoryName($ResolvedStage)
+    if (-not [string]::Equals($ResolvedStageParent, $ResolvedDist, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to clean staging path outside dist: $ResolvedStage"
+    }
     Remove-Item -Recurse -Force $StageDir
 }
 New-Item -ItemType Directory -Force -Path (Join-Path $StageDir "bin") | Out-Null
@@ -40,15 +52,24 @@ foreach ($LicName in @("LICENSE-MIT", "LICENSE-APACHE", "LICENSE-UPSTREAM")) {
     Copy-Item $LicSrc (Join-Path $StageDir "$TargetName.txt")
 }
 
-$ZipPath = Join-Path $Root "dist\MemeDesk-win64-portable.zip"
-if (Test-Path $ZipPath) {
-    Remove-Item -Force $ZipPath
-}
-
 Write-Host "[3/4] Creating $ZipPath..."
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory($StageDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-Remove-Item -Recurse -Force $StageDir
+$TempZip = Join-Path $DistDir "MemeDesk-win64-portable.tmp.zip"
+if (Test-Path -LiteralPath $TempZip) {
+    Remove-Item -LiteralPath $TempZip -Force
+}
+try {
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($StageDir, $TempZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+    Move-Item -LiteralPath $TempZip -Destination $ZipPath -Force
+}
+finally {
+    if (Test-Path -LiteralPath $TempZip) {
+        Remove-Item -LiteralPath $TempZip -Force
+    }
+    if (Test-Path -LiteralPath $StageDir) {
+        Remove-Item -LiteralPath $StageDir -Recurse -Force
+    }
+}
 
 Write-Host "[4/4] Done!"
 Get-Item $ReleaseExe, $ZipPath | Format-Table Name, Length, LastWriteTime
