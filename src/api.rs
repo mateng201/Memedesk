@@ -13,10 +13,10 @@ use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::engine::{
-    AppState, CollectionInfo, Settings, StatusSummary, check_mcp_health, download_official_engine,
-    parse_collections, parse_doctor, parse_get_doc, parse_search_json, parse_status,
-    resolve_meme_binary, run_capture, save_settings, start_mcp_http, start_streaming_task,
-    stop_mcp_http,
+    AppState, CollectionInfo, IndexStoragePaths, Settings, StatusSummary, check_mcp_health,
+    download_official_engine, parse_collections, parse_doctor, parse_get_doc, parse_search_json,
+    parse_status, reset_active_index, resolve_active_index_paths, resolve_meme_binary,
+    run_capture, save_settings, start_mcp_http, start_streaming_task, stop_mcp_http,
 };
 use crate::mcp_config;
 
@@ -31,6 +31,7 @@ pub struct StateResponse {
     pub settings: Settings,
     pub collections: Vec<CollectionInfo>,
     pub status: StatusSummary,
+    pub storage: IndexStoragePaths,
     pub mcp_running: bool,
     pub mcp_port: u16,
     pub mcp_uptime: Option<u64>,
@@ -44,6 +45,7 @@ pub async fn get_state(State(state): State<Arc<AppState>>) -> Response {
     let bin = resolve_meme_binary(&settings);
     let engine_found = bin.is_some();
     let engine_path = bin.as_ref().map(|p| p.display().to_string());
+    let storage = resolve_active_index_paths(&settings);
 
     let mut collections = Vec::new();
     let mut status = StatusSummary::default();
@@ -73,6 +75,7 @@ pub async fn get_state(State(state): State<Arc<AppState>>) -> Response {
         settings,
         collections,
         status,
+        storage,
         mcp_running,
         mcp_port,
         mcp_uptime,
@@ -735,6 +738,14 @@ pub async fn post_skill_install(State(state): State<Arc<AppState>>) -> Response 
     }
 }
 
+pub async fn post_index_reset(State(state): State<Arc<AppState>>) -> Response {
+    match reset_active_index(&state).await {
+        Ok(result) => Json(json!({ "ok": true, "result": result })).into_response(),
+        Err((409, msg)) => err_json(StatusCode::CONFLICT, msg),
+        Err((_, msg)) => err_json(StatusCode::INTERNAL_SERVER_ERROR, msg),
+    }
+}
+
 pub async fn get_doctor(State(state): State<Arc<AppState>>) -> Response {
     let settings = state.settings.lock().await.clone();
     let Some(bin) = resolve_meme_binary(&settings) else {
@@ -766,6 +777,7 @@ pub fn build_api_router(state: Arc<AppState>) -> axum::Router {
         .route("/api/tasks/run", post(post_task_run))
         .route("/api/tasks/logs", get(get_task_logs))
         .route("/api/tasks/stream", get(get_task_stream))
+        .route("/api/index/reset", post(post_index_reset))
         .route("/api/mcp/start", post(post_mcp_start))
         .route("/api/mcp/stop", post(post_mcp_stop))
         .route("/api/mcp/configs", get(get_mcp_configs))
@@ -871,6 +883,28 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn reset_index_returns_conflict_while_task_is_running() {
+        let state = AppState::new(None, None);
+        {
+            let mut task = state.task.lock().await;
+            task.running = true;
+            task.kind = "embed".to_owned();
+        }
+        let app = build_api_router(state);
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/index/reset")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
     }
 
     #[test]

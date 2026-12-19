@@ -53,10 +53,14 @@
       stat_vecs: "已嵌入向量",
       stat_pending: "待向量化",
       stat_size: "索引体积",
+      lbl_index_db_path: "索引与向量库",
+      lbl_models_dir_path: "模型缓存目录",
+      storage_isolation_note: "不同文件夹的向量互不影响生成数值，但同一索引下默认检索会共用排序池；如需完全隔离可切换「Meme Index 名称」。",
       btn_task_update: "增量扫描 (update)",
       btn_task_pull: "拉取模型 (pull)",
       btn_task_embed: "生成向量 (embed)",
       btn_task_cleanup: "清理缓存 (cleanup)",
+      btn_reset_index: "清除索引数据",
       log_heading: "实时任务日志 (SSE)",
       mcp_daemon_heading: "本地常驻 MCP 通道（让 AI 随时查阅资料）",
       mcp_daemon_desc: "MCP 可以理解成“让 AI 工具调用这套查资料工具的连接方式”。分工上 MemeDesk 负责翻找本地文件，AI 负责理解与总结回答，并不会拿资料去训练新 AI。",
@@ -132,10 +136,14 @@
       stat_vecs: "Embedded",
       stat_pending: "Pending",
       stat_size: "Index Size",
+      lbl_index_db_path: "Index & Vectors DB",
+      lbl_models_dir_path: "Models Cache Dir",
+      storage_isolation_note: "Folder embeddings never alter each other, though collections in the same index share default ranking; use a separate Meme Index name for full isolation.",
       btn_task_update: "Scan (update)",
       btn_task_pull: "Pull Models (pull)",
       btn_task_embed: "Embed Vectors (embed)",
       btn_task_cleanup: "Cleanup Cache",
+      btn_reset_index: "Clear Index Data",
       log_heading: "Live Task Stream (SSE)",
       mcp_daemon_heading: "Local MCP Connection (Let Your AI Query Docs)",
       mcp_daemon_desc: "MCP lets AI tools call MemeDesk to search your local files. MemeDesk finds passages while your AI summarizes—adding folders does NOT train a new AI.",
@@ -571,7 +579,7 @@
       });
     }
 
-    // Status stats
+    // Status stats & storage paths
     const st = data.status || {};
     $("#st-files").textContent = st.total_files || "0";
     $("#st-vecs").textContent = st.vectors_embedded || "0";
@@ -579,6 +587,10 @@
     $("#st-size").textContent = st.size || "-";
     $("#col-stats-badge").textContent = `${cols.length} collections`;
     $("#status-summary").textContent = st.updated_ago ? `updated ${st.updated_ago}` : "";
+    if (data.storage) {
+      $("#lbl-db-path").textContent = data.storage.db_path || "-";
+      $("#lbl-models-dir").textContent = data.storage.models_dir || "-";
+    }
 
     // Settings form sync
     if (data.settings) {
@@ -871,6 +883,40 @@
           showToast(err.message, true);
         }
       });
+    });
+
+    $("#btn-reset-index").addEventListener("click", async () => {
+      const storage = (state.lastData && state.lastData.storage) || {};
+      const idx = storage.index_name || "index";
+      const dbPath = storage.db_path || `${idx}.sqlite`;
+      const modelsDir = storage.models_dir || "models/";
+      const msg = state.lang === "zh"
+        ? `确认清除当前索引「${idx}」的数据库文件吗？\n\n将删除：\n• ${dbPath}（含已建全文与向量数据）\n\n将保留：\n• 已登记的文件夹路径配置（.yml）\n• 已下载的模型缓存（${modelsDir}）\n\n清除后可随时点击「增量扫描 (update)」重新建库。`
+        : `Clear index database for '${idx}'?\n\nWill remove:\n• ${dbPath} (indexed documents & vectors)\n\nWill preserve:\n• Registered collection folders (.yml)\n• Downloaded GGUF models (${modelsDir})\n\nYou can rebuild anytime via Scan (update).`;
+      if (!window.confirm(msg)) return;
+      const btn = $("#btn-reset-index");
+      btn.disabled = true;
+      try {
+        const res = await api("/api/index/reset", { method: "POST" });
+        state.lastHits = [];
+        state.currentDoc = null;
+        state.currentHitLine = null;
+        state.docMatches = [];
+        state.activeMatchIdx = -1;
+        updateFindBarUi();
+        $("#results-list").innerHTML = `<div class="empty-state">${escapeHtml(I18N[state.lang].search_empty_hint)}</div>`;
+        $("#results-count").textContent = "0";
+        $("#preview-body").innerHTML = `<div class="empty-state">${escapeHtml(I18N[state.lang].preview_empty)}</div>`;
+        const count = (res.result && res.result.removed_files && res.result.removed_files.length) || 0;
+        showToast(state.lang === "zh"
+          ? `已清除 ${count} 个索引库文件（目录配置与模型缓存已保留）`
+          : `Removed ${count} index DB file(s); collections and models preserved`);
+        refreshState();
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     // MCP daemon

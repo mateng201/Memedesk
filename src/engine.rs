@@ -109,6 +109,22 @@ pub struct DoctorReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct IndexStoragePaths {
+    pub index_name: String,
+    pub db_path: String,
+    pub config_path: String,
+    pub models_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ResetIndexResult {
+    pub index_name: String,
+    pub removed_files: Vec<String>,
+    pub config_path: String,
+    pub models_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct TaskEvent {
     pub job_id: u64,
     pub kind: String,
@@ -205,6 +221,58 @@ pub fn engine_cache_bin_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("meme-desk")
         .join("bin")
+}
+
+fn meme_home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .filter(|s| !s.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|s| !s.is_empty()))
+        .map(PathBuf::from)
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn meme_cache_dir() -> PathBuf {
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(xdg).join("meme");
+    }
+    meme_home_dir().join(".cache").join("meme")
+}
+
+fn meme_config_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("MEME_CONFIG_DIR").filter(|s| !s.is_empty()) {
+        return PathBuf::from(dir);
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(xdg).join("meme");
+    }
+    meme_home_dir().join(".config").join("meme")
+}
+
+pub fn resolve_active_index_paths(settings: &Settings) -> IndexStoragePaths {
+    let index_name = settings
+        .index_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("index")
+        .to_owned();
+
+    let db_path = std::env::var_os("INDEX_PATH")
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || meme_cache_dir().join(format!("{index_name}.sqlite")),
+            PathBuf::from,
+        );
+    let config_path = meme_config_dir().join(format!("{index_name}.yml"));
+    let models_dir = meme_cache_dir().join("models");
+
+    IndexStoragePaths {
+        index_name,
+        db_path: db_path.display().to_string(),
+        config_path: config_path.display().to_string(),
+        models_dir: models_dir.display().to_string(),
+    }
 }
 
 pub fn load_settings(path: &Path) -> Settings {
@@ -824,6 +892,65 @@ pub async fn stop_mcp_http(state: &AppState) -> Result<bool, String> {
     Ok(false)
 }
 
+fn remove_index_db_files(db_path: &Path) -> Result<Vec<String>, String> {
+    let db_str = db_path.display().to_string();
+    let candidates = [
+        db_path.to_path_buf(),
+        PathBuf::from(format!("{db_str}-wal")),
+        PathBuf::from(format!("{db_str}-shm")),
+    ];
+
+    let mut removed = Vec::new();
+    for path in candidates {
+        if path.is_file() {
+            std::fs::remove_file(&path).map_err(|e| {
+                format!(
+                    "Failed to remove index file {} (ensure no other meme process holds it): {e}",
+                    path.display()
+                )
+            })?;
+            removed.push(path.display().to_string());
+        }
+    }
+    Ok(removed)
+}
+
+/// Clears only the active index SQLite database (`.sqlite`, `-wal`, `-shm`) so
+/// documents and vectors are wiped while preserving registered collection paths
+/// (`.yml`) and downloaded GGUF models (`models/`).
+pub async fn reset_active_index(state: &Arc<AppState>) -> Result<ResetIndexResult, (u16, String)> {
+    {
+        let t = state.task.lock().await;
+        if t.running {
+            return Err((
+                409,
+                format!("Task '{}' is running; wait for it to finish before clearing the index", t.kind),
+            ));
+        }
+    }
+
+    if let Err(e) = stop_mcp_http(state).await {
+        return Err((500, format!("Failed to stop MCP HTTP daemon before reset: {e}")));
+    }
+
+    let settings = state.settings.lock().await.clone();
+    let paths = resolve_active_index_paths(&settings);
+    let removed_files = remove_index_db_files(Path::new(&paths.db_path)).map_err(|e| (500, e))?;
+
+    {
+        let mut s = state.settings.lock().await;
+        s.milestones.ran_search = false;
+        let _ = save_settings(&state.settings_path, &s);
+    }
+
+    Ok(ResetIndexResult {
+        index_name: paths.index_name,
+        removed_files,
+        config_path: paths.config_path,
+        models_dir: paths.models_dir,
+    })
+}
+
 pub async fn check_mcp_health(state: &AppState) -> (bool, u16, Option<u64>) {
     let (managed_alive, port) = {
         let mut mcp = state.mcp.lock().await;
@@ -1212,5 +1339,35 @@ mod tests {
                 .is_some_and(|line| line.contains("Failed to start task"))
         );
         let _ = std::fs::remove_file(bin);
+    }
+
+    #[test]
+    fn remove_index_db_files_preserves_models_yaml_and_other_indexes() {
+        let dir = std::env::temp_dir().join(format!("memedesk-reset-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let models = dir.join("models");
+        std::fs::create_dir_all(&models).unwrap();
+
+        let target_db = dir.join("work.sqlite");
+        let target_wal = dir.join("work.sqlite-wal");
+        let target_shm = dir.join("work.sqlite-shm");
+        let other_db = dir.join("personal.sqlite");
+        let target_yml = dir.join("work.yml");
+        let model_file = models.join("embedding.gguf");
+
+        for f in [&target_db, &target_wal, &target_shm, &other_db, &target_yml, &model_file] {
+            std::fs::write(f, b"dummy").unwrap();
+        }
+
+        let removed = remove_index_db_files(&target_db).unwrap();
+        assert_eq!(removed.len(), 3);
+        assert!(!target_db.exists());
+        assert!(!target_wal.exists());
+        assert!(!target_shm.exists());
+        assert!(other_db.is_file());
+        assert!(target_yml.is_file());
+        assert!(model_file.is_file());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
