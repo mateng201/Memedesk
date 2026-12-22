@@ -5,7 +5,6 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tokio::io::BufReader;
@@ -155,7 +154,6 @@ impl Default for TaskState {
 pub struct McpDaemon {
     pub child: Option<Child>,
     pub port: u16,
-    pub started_at: Option<Instant>,
 }
 
 impl Default for McpDaemon {
@@ -163,7 +161,6 @@ impl Default for McpDaemon {
         Self {
             child: None,
             port: 8181,
-            started_at: None,
         }
     }
 }
@@ -853,7 +850,6 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
             .map_err(|e| format!("Failed to start MCP HTTP server: {e}"))?;
         mcp.child = Some(child);
         mcp.port = port;
-        mcp.started_at = Some(Instant::now());
     }
 
     // Briefly poll /health up to 3s so the caller knows it's ready
@@ -875,7 +871,6 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
         let _ = child.kill().await;
         let _ = child.wait().await;
     }
-    mcp.started_at = None;
     Err(format!(
         "MCP HTTP server did not become healthy on port {port}"
     ))
@@ -886,7 +881,6 @@ pub async fn stop_mcp_http(state: &AppState) -> Result<bool, String> {
     if let Some(mut child) = mcp.child.take() {
         let _ = child.kill().await;
         let _ = child.wait().await;
-        mcp.started_at = None;
         return Ok(true);
     }
     Ok(false)
@@ -960,7 +954,6 @@ pub async fn check_mcp_health(state: &AppState) -> (bool, u16, Option<u64>) {
             .is_some_and(|c| c.try_wait().ok().flatten().is_none());
         if !alive {
             mcp.child = None;
-            mcp.started_at = None;
         }
         let s = state.settings.lock().await;
         (alive, s.mcp_port)
