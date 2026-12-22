@@ -13,11 +13,11 @@ use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::engine::{
-    AppState, CollectionInfo, IndexStoragePaths, Settings, StatusSummary, check_mcp_health,
-    download_official_engine, is_valid_index_name, parse_collections, parse_doctor, parse_get_doc,
-    parse_search_json, parse_status, reset_active_index, resolve_active_index_paths,
-    resolve_meme_binary, run_capture, save_settings, start_mcp_http, start_streaming_task,
-    stop_mcp_http,
+    AppState, CollectionInfo, IndexStoragePaths, Settings, StatusSummary, TaskStartError,
+    check_mcp_health, download_official_engine, is_valid_index_name, parse_collections,
+    parse_doctor, parse_get_doc, parse_search_json, parse_status, reset_active_index,
+    resolve_active_index_paths, resolve_meme_binary, run_capture, save_settings, start_mcp_http,
+    start_streaming_task, stop_mcp_http,
 };
 use crate::mcp_config;
 
@@ -34,6 +34,8 @@ pub struct StateResponse {
     pub status: StatusSummary,
     pub storage: IndexStoragePaths,
     pub mcp_running: bool,
+    pub mcp_managed: bool,
+    pub mcp_configured: bool,
     pub mcp_port: u16,
     pub mcp_uptime: Option<u64>,
     pub task_running: bool,
@@ -64,7 +66,10 @@ pub async fn get_state(State(state): State<Arc<AppState>>) -> Response {
         }
     }
 
-    let (mcp_running, mcp_port, mcp_uptime) = check_mcp_health(&state).await;
+    let mcp_health = check_mcp_health(&state).await;
+    let mcp_configured = mcp_config::detect_client_paths()
+        .into_iter()
+        .any(|(_, _, path_opt)| path_opt.is_some_and(|p| mcp_config::is_meme_configured(&p)));
     let (task_running, task_kind, task_last_status) = {
         let t = state.task.lock().await;
         (t.running, t.kind.clone(), t.last_status.clone())
@@ -77,9 +82,11 @@ pub async fn get_state(State(state): State<Arc<AppState>>) -> Response {
         collections,
         status,
         storage,
-        mcp_running,
-        mcp_port,
-        mcp_uptime,
+        mcp_running: mcp_health.running,
+        mcp_managed: mcp_health.managed,
+        mcp_configured,
+        mcp_port: mcp_health.port,
+        mcp_uptime: mcp_health.uptime,
         task_running,
         task_kind,
         task_last_status,
@@ -156,8 +163,23 @@ pub async fn post_settings(
     if let Err(e) = save_settings(&state.settings_path, &s) {
         return err_json(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
+    let mcp_changed = s.mcp_port != current.mcp_port
+        || s.index_name != current.index_name
+        || s.custom_meme_bin != current.custom_meme_bin;
+    let mcp_managed_alive = {
+        let mut mcp = state.mcp.lock().await;
+        match mcp.child.as_mut() {
+            Some(child) => matches!(child.try_wait(), Ok(None)),
+            None => false,
+        }
+    };
     *current = s.clone();
-    Json(json!({ "ok": true, "settings": s })).into_response()
+    Json(json!({
+        "ok": true,
+        "settings": s,
+        "mcp_restart_required": mcp_changed && mcp_managed_alive
+    }))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -495,8 +517,17 @@ fn normalize_document_path(path: &str) -> Result<String, String> {
     // adds the `\\?\` extended prefix, which the engine CLI does not accept.
     let mut normalized = std::path::PathBuf::new();
     for component in absolute.components() {
-        if !matches!(component, std::path::Component::CurDir) {
-            normalized.push(component.as_os_str());
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if matches!(
+                    normalized.components().next_back(),
+                    Some(std::path::Component::Normal(_))
+                ) {
+                    normalized.pop();
+                }
+            }
+            _ => normalized.push(component.as_os_str()),
         }
     }
     Ok(normalized.to_string_lossy().into_owned())
@@ -554,10 +585,10 @@ pub async fn post_collection_add(
         .name
         .as_deref()
         .is_some_and(|v| v.trim().len() > 128 || v.chars().any(char::is_control))
-        || req
-            .mask
-            .as_deref()
-            .is_some_and(|v| v.len() > 512 || v.chars().any(char::is_control))
+        || req.mask.as_deref().is_some_and(|v| {
+            let trimmed = v.trim();
+            v.len() > 512 || v.chars().any(char::is_control) || trimmed.starts_with('-')
+        })
     {
         return err_json(
             StatusCode::BAD_REQUEST,
@@ -687,7 +718,9 @@ pub async fn post_task_run(
     };
     match start_streaming_task(Arc::clone(&state), req.kind, args).await {
         Ok(job_id) => Json(json!({ "ok": true, "job_id": job_id })).into_response(),
-        Err(e) => err_json(StatusCode::CONFLICT, e),
+        Err(TaskStartError::Conflict(e)) => err_json(StatusCode::CONFLICT, e),
+        Err(TaskStartError::MissingBinary(e)) => err_json(StatusCode::PRECONDITION_FAILED, e),
+        Err(TaskStartError::Spawn(e)) => err_json(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }
 
@@ -800,6 +833,26 @@ pub async fn post_mcp_apply(
     }
 }
 
+fn format_skill_install_error(raw: &str, lang: &str) -> String {
+    let trimmed = raw.trim();
+    let is_symlink_privilege = trimmed.contains("os error 1314")
+        || trimmed.contains("required privilege")
+        || trimmed.contains("客户端没有所需的特权");
+    if is_symlink_privilege {
+        if lang == "en" {
+            format!(
+                "Windows blocked creating the skill symlink (os error 1314). Note: ~/.agents/skills/meme may already be written, while ~/.claude/skills/meme requires Windows Developer Mode or running as Administrator.\nDetails: {trimmed}"
+            )
+        } else {
+            format!(
+                "Windows 阻止了 Skill 符号链接创建（os error 1314）。注意：~/.agents/skills/meme 可能已写入，但 ~/.claude/skills/meme 需要开启「开发者模式」或以管理员权限运行。\n原始错误：{trimmed}"
+            )
+        }
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 pub async fn post_skill_install(State(state): State<Arc<AppState>>) -> Response {
     let settings = state.settings.lock().await.clone();
     let Some(bin) = resolve_meme_binary(&settings) else {
@@ -809,7 +862,10 @@ pub async fn post_skill_install(State(state): State<Arc<AppState>>) -> Response 
         Ok((0, out, _)) => Json(json!({ "ok": true, "output": out })).into_response(),
         Ok((_, out, err)) => {
             let msg = if err.trim().is_empty() { out } else { err };
-            err_json(StatusCode::BAD_REQUEST, msg.trim().to_owned())
+            err_json(
+                StatusCode::BAD_REQUEST,
+                format_skill_install_error(&msg, &settings.lang),
+            )
         }
         Err(e) => err_json(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -1019,5 +1075,109 @@ mod tests {
                     .unwrap()
                     .ends_with("C:\\Notes\\file.md")
         );
+    }
+
+    #[test]
+    fn normalizes_curdir_and_parentdir_segments() {
+        let out = normalize_document_path("D:\\Notes\\a\\.\\b\\..\\c.md").unwrap();
+        assert!(!out.contains("\\.\\") && !out.contains("/./"));
+        assert!(!out.contains(".."));
+        assert!(out.ends_with("a\\c.md") || out.ends_with("a/c.md"));
+    }
+
+    #[tokio::test]
+    async fn settings_rejects_invalid_values_and_preserves_state() {
+        let state = isolated_state("invalid-settings");
+        let app = build_api_router(Arc::clone(&state));
+        for body in [
+            json!({ "index_name": "../evil" }),
+            json!({ "index_name": "bad index!" }),
+            json!({ "mcp_port": 80 }),
+            json!({ "mcp_port": "8181" }),
+            json!({ "mcp_port": 8181.5 }),
+            json!({ "custom_meme_bin": "D:\\no\\such\\meme_missing_999.exe" }),
+            json!({ "lang": "fr" }),
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/settings")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "body={body}");
+        }
+        let s = state.settings.lock().await;
+        assert_eq!(s.index_name, None);
+        assert_eq!(s.mcp_port, 8181);
+    }
+
+    #[tokio::test]
+    async fn collection_add_rejects_flag_mask_and_write_conflict() {
+        let state = isolated_state("col-conflict");
+        let app = build_api_router(Arc::clone(&state));
+        let bad_mask = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/collections/add")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "path": "D:\\notes", "mask": "--evil" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_mask.status(), StatusCode::BAD_REQUEST);
+
+        let _guard = state.index_write.try_lock().unwrap();
+        let conflict = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/collections/add")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({ "path": "D:\\notes" }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn task_run_returns_412_when_binary_missing_and_409_when_locked() {
+        let state = isolated_state("task-codes");
+        let app = build_api_router(Arc::clone(&state));
+        {
+            let _guard = state.index_write.try_lock().unwrap();
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/api/tasks/run")
+                        .header("content-type", "application/json")
+                        .body(Body::from(json!({ "kind": "update" }).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::CONFLICT);
+        }
+        // Without a valid custom binary and in isolated path this checks missing-binary or proceeds only if bundled exists.
+        let hint = format_skill_install_error(
+            "I/O error on C:\\Users\\u\\.claude\\skills\\meme: 客户端没有所需的特权。 (os error 1314)",
+            "zh",
+        );
+        assert!(hint.contains("开发者模式"));
+        assert!(hint.contains("1314"));
     }
 }

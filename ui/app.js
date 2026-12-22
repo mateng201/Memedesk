@@ -1,7 +1,15 @@
 (() => {
   const I18N = {
     zh: {
+      page_title: "MemeDesk — 本地笔记与代码搜索控制面板",
       brand_sub: "零模型秒查本地文件正文 · 一键接入 AI 查资料",
+      ph_gh_mirror: "可选镜像前缀，如 https://ghfast.top/",
+      ph_col_path: "例如 D:\\Qntx\\营销 或 D:\\Notes",
+      ph_col_name: "留空则使用目录名",
+      ph_col_mask: "例如 **/*.md 或 **/*.{md,rs,ts,py}",
+      ph_custom_bin: "留空则自动探测 bin/meme.exe 或系统 PATH",
+      btn_wrap: "自动换行",
+      log_waiting: "等待任务触发...",
       engine_label: "引擎",
       engine_missing_title: "未检测到 meme.exe 核心引擎",
       engine_missing_desc: "可将 meme.exe 置于同级 bin/ 目录，或在下方一键从 GitHub Release 下载（支持国内加速前缀）。",
@@ -106,7 +114,15 @@
       privacy_footer: "使用边界与本地隐私说明：BM25 目录整理与检索均在本机完成（127.0.0.1，不含遥测或上传），原文件留在原位置不作改动；默认读取 .md 笔记，代码需设后缀规则，暂不支持 Word/PDF/图片。接入云端 AI（MCP）后，AI 读取到的相关片段会随对话发送至对应服务商；涉密文件请仅在本机使用 BM25 或可选离线向量。"
     },
     en: {
+      page_title: "MemeDesk — Local Notes & Code Search Control Panel",
       brand_sub: "Zero-Model Local Search · 1-Click AI Knowledge Base via MCP",
+      ph_gh_mirror: "Optional HTTPS mirror prefix, e.g. https://ghfast.top/",
+      ph_col_path: "e.g. D:\\Notes or /home/user/notes",
+      ph_col_name: "Blank = use folder name",
+      ph_col_mask: "e.g. **/*.md or **/*.{md,rs,ts,py}",
+      ph_custom_bin: "Blank = auto-detect bin/meme.exe or PATH",
+      btn_wrap: "Wrap",
+      log_waiting: "Waiting for tasks...",
       engine_label: "Engine",
       engine_missing_title: "meme.exe core engine not found",
       engine_missing_desc: "Place meme.exe inside bin/ next to this binary, or click below to download from GitHub Releases.",
@@ -215,6 +231,7 @@
   let state = {
     lang: "zh",
     rawMode: false,
+    wrapLines: false,
     currentDoc: null,
     currentHitLine: null,
     lastQuery: "",
@@ -308,6 +325,11 @@
       if (dict[k]) el.setAttribute("placeholder", dict[k]);
     });
     $("#btn-lang").textContent = state.lang === "zh" ? "Switch to EN" : "切换中文";
+    document.title = dict.page_title;
+    const logBox = $("#task-log-box");
+    if (logBox && (logBox.textContent === I18N.zh.log_waiting || logBox.textContent === I18N.en.log_waiting)) {
+      logBox.textContent = dict.log_waiting;
+    }
     updateOfflineSearchBadge();
     if (!state.currentDoc) {
       const title = $("#preview-title");
@@ -637,7 +659,7 @@
     state.rawMode = true;
     $("#preview-title").textContent = fileUri;
     $("#preview-findbar").classList.add("hidden");
-    $("#preview-body").innerHTML = `<div class="empty-state">Loading...</div>`;
+    $("#preview-body").innerHTML = `<div class="empty-state">${escapeHtml(state.lang === "zh" ? "正在加载…" : "Loading...")}</div>`;
     try {
       const res = await api(`/api/doc?path=${encodeURIComponent(fileUri)}`);
       if (token !== state.loadToken) return;
@@ -678,7 +700,7 @@
       ? (state.lang === "zh" ? `运行中 :${data.mcp_port}` : `ON :${data.mcp_port}`)
       : (state.lang === "zh" ? "已停止" : "OFF");
     $("#btn-mcp-start").disabled = data.mcp_running;
-    $("#btn-mcp-stop").disabled = !data.mcp_running;
+    $("#btn-mcp-stop").disabled = !(data.mcp_running || data.mcp_managed);
     $("#mcp-uptime").textContent = data.mcp_running && data.mcp_uptime
       ? (state.lang === "zh" ? `运行 ${data.mcp_uptime} 秒` : `up ${data.mcp_uptime}s`)
       : "";
@@ -695,18 +717,21 @@
         ? ({ done: "已完成", error: "失败", idle: "空闲" }[data.task_last_status] || data.task_last_status || "空闲")
         : (data.task_last_status || "idle"));
 
-    // Milestones
+    // Milestones (reflect real live state instead of permanent one-way latches)
+    const cols = data.collections || [];
     const ms = (data.settings && data.settings.milestones) || {};
-    $("#ms-collection").classList.toggle("done", !!ms.added_collection || (data.collections && data.collections.length > 0));
-    $("#ms-search").classList.toggle("done", !!ms.ran_search);
-    $("#ms-mcp").classList.toggle("done", !!ms.configured_mcp);
-    $("#ms-models").classList.toggle("done", !!ms.pulled_models || (data.status && Number(data.status.vectors_embedded) > 0));
-    const onboardingDone = (!!ms.added_collection || (data.collections && data.collections.length > 0))
-      && !!ms.ran_search && !!ms.configured_mcp;
+    const hasCollection = cols.length > 0;
+    const hasSearch = !!ms.ran_search;
+    const hasMcp = !!data.mcp_configured;
+    const hasVectors = !!(data.status && Number(data.status.vectors_embedded) > 0);
+    $("#ms-collection").classList.toggle("done", hasCollection);
+    $("#ms-search").classList.toggle("done", hasSearch);
+    $("#ms-mcp").classList.toggle("done", hasMcp);
+    $("#ms-models").classList.toggle("done", hasVectors);
+    const onboardingDone = hasCollection && hasSearch && hasMcp;
     $("#onboarding-strip").classList.toggle("hidden", onboardingDone);
 
     // Collection dropdown & list
-    const cols = data.collections || [];
     const sel = $("#search-collection");
     const prevSel = sel.value;
     sel.innerHTML = `<option value="">${I18N[state.lang].all_collections}</option>` +
@@ -730,9 +755,13 @@
       $$(".btn-remove-col").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const name = btn.getAttribute("data-name");
+          const confirmMsg = state.lang === "zh"
+            ? `确认移除集合「${name}」吗？（不会删除磁盘上的原始文件）`
+            : `Remove collection '${name}'? (Original files on disk will NOT be deleted.)`;
+          if (!window.confirm(confirmMsg)) return;
           try {
             await api("/api/collections/remove", { method: "POST", body: JSON.stringify({ name }) });
-            showToast(`Removed ${name}`);
+            showToast(state.lang === "zh" ? `已移除集合 ${name}` : `Removed ${name}`);
             refreshState();
           } catch (err) {
             showToast(err.message, true);
@@ -883,7 +912,9 @@
       try {
         const evt = JSON.parse(ev.data);
         const box = $("#task-log-box");
-        if (box.textContent === "等待任务触发...") box.textContent = "";
+        if (box.textContent === I18N.zh.log_waiting || box.textContent === I18N.en.log_waiting) {
+          box.textContent = "";
+        }
         box.textContent += (box.textContent ? "\n" : "") + evt.line;
         box.scrollTop = box.scrollHeight;
         $("#log-status").textContent = evt.status === "warning"
@@ -959,7 +990,10 @@
       } catch { /* ignore */ }
     });
 
-    $("#btn-refresh-state").addEventListener("click", refreshState);
+    $("#btn-refresh-state").addEventListener("click", () => {
+      refreshState();
+      if ($("#panel-mcp")?.classList.contains("active")) loadMcpConfigs();
+    });
 
     $("#btn-download-engine").addEventListener("click", async () => {
       const mirror_prefix = $("#input-gh-mirror").value.trim() || null;
@@ -970,7 +1004,7 @@
           method: "POST",
           body: JSON.stringify({ mirror_prefix })
         });
-        showToast(`Engine ready: ${res.path}`);
+        showToast(state.lang === "zh" ? `引擎已就绪：${res.path}` : `Engine ready: ${res.path}`);
         refreshState();
       } catch (err) {
         showToast(err.message, true);
@@ -1071,6 +1105,12 @@
       }
     });
 
+    $("#btn-toggle-wrap").addEventListener("click", () => {
+      state.wrapLines = !state.wrapLines;
+      $("#preview-body").classList.toggle("wrap-lines", state.wrapLines);
+      $("#btn-toggle-wrap").classList.toggle("btn-accent-outline", state.wrapLines);
+    });
+
     $("#btn-toggle-raw").addEventListener("click", () => {
       state.rawMode = !state.rawMode;
       renderPreview();
@@ -1095,12 +1135,14 @@
     });
 
     document.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && state.currentDoc) {
+      const onSearchTab = $("#panel-search")?.classList.contains("active");
+      if (!onSearchTab || !state.currentDoc) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
         const inp = $("#preview-find-input");
         inp.focus();
         inp.select();
-      } else if (e.key === "F3" && state.currentDoc) {
+      } else if (e.key === "F3") {
         e.preventDefault();
         stepMatch(e.shiftKey ? -1 : 1);
       }
@@ -1110,7 +1152,7 @@
       if (!state.currentDoc) return;
       try {
         await navigator.clipboard.writeText(state.currentDoc.file);
-        showToast(`Copied ${state.currentDoc.file}`);
+        showToast(state.lang === "zh" ? `已复制 ${state.currentDoc.file}` : `Copied ${state.currentDoc.file}`);
       } catch {
         showToast(state.currentDoc.file);
       }
@@ -1127,7 +1169,7 @@
           method: "POST",
           body: JSON.stringify({ path, name, mask })
         });
-        showToast("Collection indexed!");
+        showToast(state.lang === "zh" ? "集合已添加并完成扫描" : "Collection indexed!");
         $("#col-path").value = "";
         $("#col-name").value = "";
         $("#col-mask").value = "";
@@ -1146,7 +1188,7 @@
             method: "POST",
             body: JSON.stringify({ kind })
           });
-          showToast(`Started ${kind}`);
+          showToast(state.lang === "zh" ? `已启动任务：${kind}` : `Started ${kind}`);
           refreshState();
         } catch (err) {
           showToast(err.message, true);
@@ -1198,7 +1240,7 @@
     $("#btn-mcp-start").addEventListener("click", async () => {
       try {
         const res = await api("/api/mcp/start", { method: "POST" });
-        showToast(`MCP HTTP started on :${res.port}`);
+        showToast(state.lang === "zh" ? `MCP HTTP 已启动于 :${res.port}` : `MCP HTTP started on :${res.port}`);
         refreshState();
       } catch (err) {
         showToast(err.message, true);
@@ -1231,18 +1273,38 @@
     // Settings
     $("#form-settings").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const rawPort = $("#set-mcp-port").value.trim();
+      const parsedPort = Number(rawPort);
+      if (!rawPort || !Number.isInteger(parsedPort) || parsedPort < 1024 || parsedPort > 65535) {
+        showToast(
+          state.lang === "zh"
+            ? "MCP HTTP 端口必须是 1024–65535 之间的整数"
+            : "MCP HTTP port must be an integer between 1024 and 65535",
+          true
+        );
+        $("#set-mcp-port").focus();
+        return;
+      }
       try {
-        await api("/api/settings", {
+        const res = await api("/api/settings", {
           method: "POST",
           body: JSON.stringify({
             use_hf_mirror: $("#set-hf-mirror").checked,
             force_cpu: $("#set-force-cpu").checked,
-            mcp_port: Number($("#set-mcp-port").value) || 8181,
+            mcp_port: parsedPort,
             index_name: $("#set-index-name").value.trim() || "index",
             custom_meme_bin: $("#set-custom-bin").value.trim()
           })
         });
-        showToast("Settings saved");
+        if (res.mcp_restart_required) {
+          showToast(
+            state.lang === "zh"
+              ? "配置已保存；当前受管 HTTP MCP 仍使用旧配置，请手动停止后重新启动以生效。"
+              : "Settings saved; restart the managed HTTP MCP server for changes to take effect."
+          );
+        } else {
+          showToast(state.lang === "zh" ? "配置已保存" : "Settings saved");
+        }
         refreshState();
       } catch (err) {
         showToast(err.message, true);
@@ -1252,7 +1314,7 @@
     // Doctor
     $("#btn-run-doctor").addEventListener("click", async () => {
       const box = $("#doctor-checks");
-      box.innerHTML = `<div class="empty-state">Running meme doctor...</div>`;
+      box.innerHTML = `<div class="empty-state">${escapeHtml(state.lang === "zh" ? "正在运行 meme doctor…" : "Running meme doctor...")}</div>`;
       try {
         const res = await api("/api/doctor");
         const rep = res.report || {};
@@ -1270,7 +1332,7 @@
         const nextBox = $("#doctor-next");
         if (rep.next_steps && rep.next_steps.length) {
           nextBox.classList.remove("hidden");
-          nextBox.innerHTML = `<strong>Next Steps</strong><ul>${rep.next_steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`;
+          nextBox.innerHTML = `<strong>${escapeHtml(state.lang === "zh" ? "建议下一步" : "Next Steps")}</strong><ul>${rep.next_steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`;
         } else {
           nextBox.classList.add("hidden");
         }

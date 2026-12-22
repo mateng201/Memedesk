@@ -19,6 +19,8 @@ const MAX_TASK_LOG_LINE_BYTES: usize = 16 * 1024;
 const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_ENGINE_DOWNLOAD_BYTES: usize = 128 * 1024 * 1024;
 const MAX_ENGINE_BINARY_BYTES: usize = 64 * 1024 * 1024;
+const MAX_MCP_STDERR_BYTES: usize = 4 * 1024;
+const MAX_DOWNLOAD_REDIRECTS: usize = 10;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Milestones {
@@ -155,6 +157,7 @@ impl Default for TaskState {
 pub struct McpDaemon {
     pub child: Option<Child>,
     pub port: u16,
+    pub stderr_buf: Option<Arc<std::sync::Mutex<String>>>,
 }
 
 impl Default for McpDaemon {
@@ -162,6 +165,29 @@ impl Default for McpDaemon {
         Self {
             child: None,
             port: 8181,
+            stderr_buf: None,
+        }
+    }
+}
+
+pub struct McpHealth {
+    pub running: bool,
+    pub managed: bool,
+    pub port: u16,
+    pub uptime: Option<u64>,
+}
+
+#[derive(Debug)]
+pub enum TaskStartError {
+    MissingBinary(String),
+    Conflict(String),
+    Spawn(String),
+}
+
+impl std::fmt::Display for TaskStartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingBinary(msg) | Self::Conflict(msg) | Self::Spawn(msg) => f.write_str(msg),
         }
     }
 }
@@ -208,8 +234,10 @@ impl AppState {
             .timeout(std::time::Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 let previous = attempt.previous().last();
-                if previous
-                    .is_some_and(|url| url.scheme() == "https" && attempt.url().scheme() != "https")
+                if attempt.previous().len() >= MAX_DOWNLOAD_REDIRECTS
+                    || previous.is_some_and(|url| {
+                        url.scheme() == "https" && attempt.url().scheme() != "https"
+                    })
                 {
                     attempt.stop()
                 } else {
@@ -879,16 +907,17 @@ pub async fn start_streaming_task(
     state: Arc<AppState>,
     kind: String,
     args: Vec<String>,
-) -> Result<u64, String> {
-    let write_guard = state
-        .index_write
-        .clone()
-        .try_lock_owned()
-        .map_err(|_| "Another index write is in progress".to_owned())?;
+) -> Result<u64, TaskStartError> {
+    let write_guard =
+        state.index_write.clone().try_lock_owned().map_err(|_| {
+            TaskStartError::Conflict("Another index write is in progress".to_owned())
+        })?;
     let (bin, settings) = {
         let s = state.settings.lock().await.clone();
         let b = resolve_meme_binary(&s).ok_or_else(|| {
-            "meme binary not found. Please install or download it first.".to_owned()
+            TaskStartError::MissingBinary(
+                "meme binary not found. Please install or download it first.".to_owned(),
+            )
         })?;
         (b, s)
     };
@@ -896,7 +925,10 @@ pub async fn start_streaming_task(
     let job_id = {
         let mut t = state.task.lock().await;
         if t.running {
-            return Err(format!("Task '{}' is already running", t.kind));
+            return Err(TaskStartError::Conflict(format!(
+                "Task '{}' is already running",
+                t.kind
+            )));
         }
         t.running = true;
         t.job_id += 1;
@@ -933,7 +965,7 @@ pub async fn start_streaming_task(
                 status: "error".to_owned(),
                 line: message.clone(),
             });
-            return Err(message);
+            return Err(TaskStartError::Spawn(message));
         }
     };
 
@@ -1039,7 +1071,10 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
                         "Managed MCP server is running but unhealthy on port {running_port}"
                     ));
                 }
-                Ok(Some(_)) | Err(_) => mcp.child = None,
+                Ok(Some(_)) | Err(_) => {
+                    mcp.child = None;
+                    mcp.stderr_buf = None;
+                }
             }
         }
     }
@@ -1051,6 +1086,7 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
     let Some(bin) = resolve_meme_binary(&settings) else {
         return Err("meme binary not found".to_owned());
     };
+    let stderr_buf = Arc::new(std::sync::Mutex::new(String::new()));
     {
         let mut mcp = state.mcp.lock().await;
         let port_str = port.to_string();
@@ -1060,13 +1096,27 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
             &["mcp", "--http", "--port", &port_str, "--host", "127.0.0.1"],
         );
         cmd.stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("Failed to start MCP HTTP server: {e}"))?;
+        if let Some(stderr) = child.stderr.take() {
+            let buf = Arc::clone(&stderr_buf);
+            tokio::spawn(async move {
+                if let Ok((bytes, _)) = read_bounded(stderr, MAX_MCP_STDERR_BYTES).await {
+                    let cleaned = strip_ansi_controls(&String::from_utf8_lossy(&bytes))
+                        .trim()
+                        .to_owned();
+                    if let Ok(mut guard) = buf.lock() {
+                        *guard = cleaned;
+                    }
+                }
+            });
+        }
         mcp.child = Some(child);
         mcp.port = port;
+        mcp.stderr_buf = Some(Arc::clone(&stderr_buf));
     }
 
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -1076,15 +1126,24 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
             match mcp.child.as_mut().and_then(|child| child.try_wait().ok()) {
                 Some(Some(_)) | None => {
                     mcp.child = None;
+                    mcp.stderr_buf = None;
                     true
                 }
                 Some(None) => false,
             }
         };
         if exited {
-            return Err(format!(
-                "MCP HTTP server exited before becoming healthy on port {port}"
-            ));
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let detail = stderr_buf
+                .lock()
+                .ok()
+                .map(|s| s.clone())
+                .unwrap_or_default();
+            return Err(if detail.is_empty() {
+                format!("MCP HTTP server exited before becoming healthy on port {port}")
+            } else {
+                format!("MCP HTTP server exited on port {port}: {detail}")
+            });
         }
         if mcp_health_at(state, port).await {
             return Ok(port);
@@ -1099,9 +1158,18 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
         let _ = child.kill().await;
         let _ = child.wait().await;
     }
-    Err(format!(
-        "MCP HTTP server did not become healthy on port {port}"
-    ))
+    mcp.stderr_buf = None;
+    drop(mcp);
+    let detail = stderr_buf
+        .lock()
+        .ok()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    Err(if detail.is_empty() {
+        format!("MCP HTTP server did not become healthy on port {port}")
+    } else {
+        format!("MCP HTTP server did not become healthy on port {port}: {detail}")
+    })
 }
 
 async fn mcp_health_at(state: &AppState, port: u16) -> bool {
@@ -1116,6 +1184,7 @@ async fn mcp_health_at(state: &AppState, port: u16) -> bool {
 
 pub async fn stop_mcp_http(state: &AppState) -> Result<bool, String> {
     let mut mcp = state.mcp.lock().await;
+    mcp.stderr_buf = None;
     if let Some(mut child) = mcp.child.take() {
         if child
             .try_wait()
@@ -1130,8 +1199,9 @@ pub async fn stop_mcp_http(state: &AppState) -> Result<bool, String> {
                 .wait()
                 .await
                 .map_err(|e| format!("Failed to wait for MCP server: {e}"))?;
+            return Ok(true);
         }
-        return Ok(true);
+        return Ok(false);
     }
     Ok(false)
 }
@@ -1206,7 +1276,7 @@ pub async fn reset_active_index(state: &Arc<AppState>) -> Result<ResetIndexResul
     })
 }
 
-pub async fn check_mcp_health(state: &AppState) -> (bool, u16, Option<u64>) {
+pub async fn check_mcp_health(state: &AppState) -> McpHealth {
     let (managed_alive, managed_port) = {
         let mut mcp = state.mcp.lock().await;
         let alive = match mcp.child.as_mut() {
@@ -1214,6 +1284,7 @@ pub async fn check_mcp_health(state: &AppState) -> (bool, u16, Option<u64>) {
                 Ok(None) => true,
                 Ok(Some(_)) | Err(_) => {
                     mcp.child = None;
+                    mcp.stderr_buf = None;
                     false
                 }
             },
@@ -1242,9 +1313,19 @@ pub async fn check_mcp_health(state: &AppState) -> (bool, u16, Option<u64>) {
         .await
     {
         let uptime = val.get("uptime").and_then(serde_json::Value::as_u64);
-        return (true, port, uptime);
+        return McpHealth {
+            running: true,
+            managed: managed_alive,
+            port,
+            uptime,
+        };
     }
-    (false, port, None)
+    McpHealth {
+        running: false,
+        managed: managed_alive,
+        port,
+        uptime: None,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1659,5 +1740,81 @@ mod tests {
         assert!(model_file.is_file());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validates_index_names_strictly() {
+        for valid in ["index", "e2etest", "notes_2026-Q4.v1", "A"] {
+            assert!(is_valid_index_name(valid), "expected valid: {valid}");
+        }
+        for invalid in [
+            "",
+            "../evil",
+            "a/b",
+            "a\\b",
+            "bad index!",
+            "-flag",
+            ".hidden",
+            "a..b",
+            "C:evil",
+        ] {
+            assert!(!is_valid_index_name(invalid), "expected invalid: {invalid}");
+        }
+        assert!(!is_valid_index_name(&"a".repeat(65)));
+    }
+
+    #[tokio::test]
+    async fn read_task_line_splits_cr_lf_and_strips_ansi() {
+        let input = b"\x1b[?25lstep 1\rstep 2\r\n\x1b[32mdone\x1b[0m\x1b[?25h\n";
+        let mut reader = BufReader::new(input.as_slice());
+        let mut skip_lf = false;
+        let l1 = read_task_line(&mut reader, &mut skip_lf)
+            .await
+            .unwrap()
+            .unwrap();
+        let l2 = read_task_line(&mut reader, &mut skip_lf)
+            .await
+            .unwrap()
+            .unwrap();
+        let l3 = read_task_line(&mut reader, &mut skip_lf)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(l1, "step 1");
+        assert_eq!(l2, "step 2");
+        assert_eq!(l3, "done");
+        assert!(
+            read_task_line(&mut reader, &mut skip_lf)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn release_asset_info_includes_sha256_hex() {
+        if let Some((_, url, sha)) = release_asset_info() {
+            assert!(url.starts_with("https://github.com/qntx/meme/releases/download/"));
+            assert_eq!(sha.len(), 64);
+            assert!(sha.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+    }
+
+    #[tokio::test]
+    async fn stop_mcp_http_returns_false_when_child_already_exited() {
+        let state = AppState::with_settings_path(
+            std::env::temp_dir().join(format!("memedesk-stop-test-{}.json", std::process::id())),
+            None,
+            None,
+        );
+        let child = if cfg!(windows) {
+            Command::new("cmd").args(["/C", "exit", "0"]).spawn()
+        } else {
+            Command::new("sh").args(["-c", "exit 0"]).spawn()
+        }
+        .unwrap();
+        state.mcp.lock().await.child = Some(child);
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(!stop_mcp_http(&state).await.unwrap());
     }
 }

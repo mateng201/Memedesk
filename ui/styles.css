@@ -762,6 +762,20 @@ select:focus {
   box-shadow: inset 3px 0 0 var(--warn);
 }
 
+.md-block.match-line,
+.md-block.hit-line {
+  padding-left: 8px;
+  padding-right: 6px;
+  border-radius: 0 4px 4px 0;
+}
+
+.preview-body.wrap-lines .line-code,
+.preview-body.wrap-lines .line-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 mark.inline-hit {
   background: rgba(250, 204, 21, 0.34);
   color: #fef08a;
@@ -1100,6 +1114,12 @@ mark.inline-hit {
   font-size: 11.5px;
   color: var(--text-muted);
   word-break: break-all;
+  min-height: 2.8em;
+}
+
+#btn-install-skill {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .client-actions {

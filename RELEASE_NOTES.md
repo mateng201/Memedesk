@@ -42,14 +42,25 @@ Get-FileHash .\MemeDesk-win64-portable.zip -Algorithm SHA256
 
 Expected SHA-256 for `MemeDesk-win64-portable.zip`:
 ```text
-77874E4EDC0BCAEBADC39127D94941D2376DB8DCACEC14A76CE2A6D99CECBCE9
+E02ECFB7D2DA05DA9BE6173B4C34B98CF67B6FA6B8BFDDE1B5B43FB4B307EE07
 ```
+
+---
+
+## Security & Reliability Hardening
+
+- **Strict Validation & Local Security**: Enforces `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` on index names (blocking path traversal), validates MCP port (`1024–65535`) and custom `meme.exe` paths explicitly, rejects leading `-` CLI option markers (including collection masks), verifies local `Host` / `Origin` (blocking cross-origin and `null` origins), and adds `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer` headers.
+- **Verified Engine Downloads**: Restricts optional mirror prefixes to HTTPS, blocks HTTPS downgrade redirects (capped at 10 hops), verifies platform SHA-256 archive digests, and performs bounded extraction on blocking threads.
+- **Concurrency, Process & Backup Safety**: Shares a non-blocking index write lock (`409 Conflict`) across collection mutations, background tasks, and index resets; tracks managed HTTP MCP port/liveness separately and captures startup stderr; cleans ANSI/CR task log output with SSE lag warnings; refuses in-memory settings updates if disk write fails; and preserves the first original `.json.bak` MCP backup.
+- **UI & i18n Fixes**: Preserves code-block line numbers, protects inline code spans and HTML entities during rendering/highlighting, clears stale preview titles and form masks, scopes `Ctrl+F` to Search & Preview, adds collection-remove confirmation and raw line-wrap toggle, keeps the Refresh button pinned to the header while onboarding auto-hides on live completion, and aligns bilingual labels/placeholders and MCP snippet previews (`stdio` / `HTTP`).
 
 ---
 
 ## Notes & Scope
 
 - **Windows SmartScreen**: As an unsigned open-source binary, running `meme-desk.exe` for the first time may show a Windows Defender SmartScreen prompt. After verifying the SHA-256 hash above, click **More info** -> **Run anyway**.
+- **Windows Agent Skill Symlink Note**: Without Windows Developer Mode or Administrator privileges, upstream `meme skill install --global --yes` may report `os error 1314` when creating `~/.claude/skills/meme` (while `~/.agents/skills/meme` may already be written). MemeDesk surfaces a plain-language hint explaining this requirement.
+- **Bundled Engine Acceleration**: The bundled `bin/meme.exe` defaults to CPU inference on Windows; use `BM25 + 1-Click AI (MCP)` for instant daily semantic lookup.
 - **Supported File Types**: Defaults to `.md` files; source repositories require a glob filter mask (such as `**/*.{md,rs,ts,py}`). Word (`.docx`), PDF, images, and scans are not directly parsed yet.
 - **Privacy & Network Boundaries**: BM25 indexing and search run exclusively on `127.0.0.1` with zero telemetry or background uploads, and original files are never modified. Cloud AI tools connected via MCP receive retrieved excerpts with your chat prompt; keep sensitive files on local BM25 or optional offline vectors.
 

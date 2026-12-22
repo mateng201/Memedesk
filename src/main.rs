@@ -64,7 +64,7 @@ async fn local_security_middleware(
                 .iter()
                 .any(|allowed| host.eq_ignore_ascii_case(allowed))
         });
-    let origin_ok = request.headers().get(header::ORIGIN).map_or(true, |value| {
+    let origin_ok = request.headers().get(header::ORIGIN).is_none_or(|value| {
         value.to_str().is_ok_and(|origin| {
             [
                 format!("http://127.0.0.1:{port}"),
@@ -124,6 +124,16 @@ async fn static_handler(uri: Uri) -> Response {
     }
 }
 
+fn build_app_router(state: Arc<AppState>, port: u16) -> Router {
+    Router::new()
+        .merge(api::build_api_router(state))
+        .fallback(static_handler)
+        .layer(middleware::from_fn_with_state(
+            port,
+            local_security_middleware,
+        ))
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -157,13 +167,7 @@ async fn main() {
     };
 
     let bound_addr = listener.local_addr().unwrap_or(addr);
-    let app = Router::new()
-        .merge(api::build_api_router(Arc::clone(&state)))
-        .fallback(static_handler)
-        .layer(middleware::from_fn_with_state(
-            bound_addr.port(),
-            local_security_middleware,
-        ));
+    let app = build_app_router(Arc::clone(&state), bound_addr.port());
     let url = format!("http://{bound_addr}");
     println!("MemeDesk running at {url}");
     println!("Press Ctrl+C to stop (managed MCP daemon will also be stopped).");
@@ -181,5 +185,84 @@ async fn main() {
 
     if let Err(e) = server.await {
         eprintln!("Server error: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn local_security_middleware_blocks_bad_host_and_origin_and_sets_headers() {
+        let settings_path =
+            std::env::temp_dir().join(format!("memedesk-main-test-{}.json", std::process::id()));
+        let app = build_app_router(
+            AppState::with_settings_path(settings_path, None, None),
+            8182,
+        );
+
+        let bad_host = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(header::HOST, "evil.example:8182")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_host.status(), StatusCode::FORBIDDEN);
+
+        let bad_origin = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/index/reset")
+                    .header(header::HOST, "127.0.0.1:8182")
+                    .header(header::ORIGIN, "https://attacker.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_origin.status(), StatusCode::FORBIDDEN);
+
+        let null_origin = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/mcp/stop")
+                    .header(header::HOST, "localhost:8182")
+                    .header(header::ORIGIN, "null")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(null_origin.status(), StatusCode::FORBIDDEN);
+
+        let ok = app
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .header(header::HOST, "127.0.0.1:8182")
+                    .header(header::ORIGIN, "http://127.0.0.1:8182")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::OK);
+        assert_eq!(
+            ok.headers().get("x-content-type-options").unwrap(),
+            "nosniff"
+        );
+        assert_eq!(ok.headers().get("x-frame-options").unwrap(), "DENY");
+        assert!(ok.headers().get("content-security-policy").is_some());
     }
 }

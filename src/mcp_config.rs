@@ -250,22 +250,31 @@ mod tests {
         )
         .unwrap();
         assert!(bak.is_some());
-        assert!(bak.unwrap().is_file());
+        let bak_path = bak.unwrap();
+        assert!(bak_path.is_file());
+        let original_backup = std::fs::read_to_string(&bak_path).unwrap();
+        assert_eq!(current_meme_transport(&cfg).as_deref(), Some("stdio"));
+
+        // Second write (switching to HTTP) must preserve the initial original backup
+        let bak2 = write_meme_config_to_file(
+            &cfg,
+            "http",
+            "C:\\bin\\meme.exe",
+            18181,
+            true,
+            Some("notes"),
+        )
+        .unwrap();
+        assert_eq!(bak2.as_deref(), Some(bak_path.as_path()));
+        assert_eq!(std::fs::read_to_string(&bak_path).unwrap(), original_backup);
+        assert_eq!(current_meme_transport(&cfg).as_deref(), Some("http"));
 
         let updated: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
         assert_eq!(updated["theme"], "dark");
         assert_eq!(updated["mcpServers"]["other"]["command"], "echo");
         assert_eq!(
-            updated["mcpServers"]["meme"]["command"],
-            "C:\\bin\\meme.exe"
-        );
-        assert_eq!(
-            updated["mcpServers"]["meme"]["args"],
-            json!(["--index", "notes", "mcp"])
-        );
-        assert_eq!(
-            updated["mcpServers"]["meme"]["env"]["HF_ENDPOINT"],
-            "https://hf-mirror.com"
+            updated["mcpServers"]["meme"]["url"],
+            "http://127.0.0.1:18181/mcp"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

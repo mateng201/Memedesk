@@ -31,6 +31,7 @@
           <span class="dot pulse"></span>
           <span id="lbl-task">Running...</span>
         </div>
+        <button id="btn-refresh-state" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_refresh">刷新状态</button>
         <button id="btn-lang" class="btn btn-ghost btn-sm" type="button">Switch to EN</button>
       </div>
     </header>
@@ -41,7 +42,7 @@
         <strong data-i18n="engine_missing_title">未检测到 meme.exe 核心引擎</strong>
         <p data-i18n="engine_missing_desc">可将 meme.exe 置于同级 bin/ 目录，或在下方一键从 GitHub Release 下载（支持国内加速前缀）。</p>
         <div class="inline-form">
-          <input id="input-gh-mirror" type="text" placeholder="可选镜像前缀，如 https://ghfast.top/" />
+          <input id="input-gh-mirror" type="text" placeholder="可选镜像前缀，如 https://ghfast.top/" data-i18n-placeholder="ph_gh_mirror" />
           <button id="btn-download-engine" class="btn btn-primary" type="button" data-i18n="btn_download_engine">一键下载 meme 引擎</button>
         </div>
       </div>
@@ -54,7 +55,6 @@
           <span class="badge badge-info" data-i18n="onboarding_badge">第一次使用</span>
           <strong data-i18n="onboarding_title">先用零模型秒查正文，再一键接入 AI “按意思找”（原文件不动）</strong>
         </div>
-        <button id="btn-refresh-state" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_refresh">刷新状态</button>
       </div>
       <div class="milestones">
         <button class="milestone" id="ms-collection" data-goto="collections" type="button">
@@ -153,7 +153,7 @@
             <span id="results-count" class="muted">0</span>
           </div>
           <div id="results-list" class="results-list">
-            <div class="empty-state" data-i18n="search_empty_hint">输入正文关键词即可开搜。首次使用请先到「集合与向量任务」添加一个本地文件夹。</div>
+            <div class="empty-state" data-i18n="search_empty_hint">输入正文关键词即可开搜。首次使用请先到「集合与索引管理」添加一个本地文件夹。</div>
           </div>
         </section>
 
@@ -161,6 +161,7 @@
           <div class="pane-head">
             <h3 id="preview-title" data-i18n="preview_heading">文档全文预览</h3>
             <div class="preview-actions">
+              <button id="btn-toggle-wrap" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_wrap">自动换行</button>
               <button id="btn-toggle-raw" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_raw">源码 / 渲染</button>
               <button id="btn-copy-doc" class="btn btn-ghost btn-sm" type="button" data-i18n="btn_copy_uri">复制 URI</button>
             </div>
@@ -241,16 +242,16 @@
           <form id="form-add-col" class="stack-form">
             <label>
               <span data-i18n="lbl_dir_path">本地文件夹路径</span>
-              <input id="col-path" type="text" required placeholder="例如 D:\Qntx\营销 或 D:\Notes" />
+              <input id="col-path" type="text" required placeholder="例如 D:\Qntx\营销 或 D:\Notes" data-i18n-placeholder="ph_col_path" />
             </label>
             <div class="row-two">
               <label>
                 <span data-i18n="lbl_col_name">集合名称（给这组资料起个名，可选）</span>
-                <input id="col-name" type="text" placeholder="留空则使用目录名" />
+                <input id="col-name" type="text" placeholder="留空则使用目录名" data-i18n-placeholder="ph_col_name" />
               </label>
               <label>
                 <span data-i18n="lbl_col_mask">文件过滤 Mask（留空仅扫 .md，代码需填写）</span>
-                <input id="col-mask" type="text" placeholder="例如 **/*.md 或 **/*.{md,rs,ts,py}" />
+                <input id="col-mask" type="text" placeholder="例如 **/*.md 或 **/*.{md,rs,ts,py}" data-i18n-placeholder="ph_col_mask" />
               </label>
             </div>
             <button class="btn btn-primary" type="submit" data-i18n="btn_add_col">添加并扫描索引</button>
@@ -338,7 +339,7 @@
             </div>
             <label>
               <span data-i18n="set_custom_bin">自定义 meme.exe 路径（可选）</span>
-              <input id="set-custom-bin" type="text" placeholder="留空则自动探测 bin/meme.exe 或系统 PATH" />
+              <input id="set-custom-bin" type="text" placeholder="留空则自动探测 bin/meme.exe 或系统 PATH" data-i18n-placeholder="ph_custom_bin" />
             </label>
             <details id="offline-env-details" class="advanced-details">
               <summary>
