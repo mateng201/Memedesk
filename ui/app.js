@@ -7,7 +7,7 @@
       engine_missing_desc: "可将 meme.exe 置于同级 bin/ 目录，或在下方一键从 GitHub Release 下载（支持国内加速前缀）。",
       btn_download_engine: "一键下载 meme 引擎",
       onboarding_badge: "第一次使用",
-      onboarding_title: "先走最简 4 步体验基础搜索（查文件正文，原文件留在原位不动）",
+      onboarding_title: " 4 步体验基础搜索",
       btn_refresh: "刷新状态",
       ms1_title: "添加资料文件夹",
       ms1_desc: "给这组笔记/代码起个名，整理可查目录",
