@@ -219,6 +219,8 @@
     currentHitLine: null,
     lastQuery: "",
     lastHits: [],
+    lastSearchMode: "search",
+    lastSearchElapsed: 0,
     docMatches: [],
     activeMatchIdx: -1,
     loadToken: 0,
@@ -294,7 +296,7 @@
     warn.classList.toggle("hidden", !(drawerOpen && vecs === 0));
   }
 
-  function applyLang(lang) {
+  function applyLang(lang, rerenderDynamic = true) {
     state.lang = lang === "en" ? "en" : "zh";
     const dict = I18N[state.lang];
     $$("[data-i18n]").forEach((el) => {
@@ -307,6 +309,26 @@
     });
     $("#btn-lang").textContent = state.lang === "zh" ? "Switch to EN" : "切换中文";
     updateOfflineSearchBadge();
+    if (!state.currentDoc) {
+      const title = $("#preview-title");
+      if (title) title.textContent = dict.preview_heading;
+    }
+    if (state.lastQuery) {
+      const labels = {
+        search: state.lang === "zh" ? "BM25 关键词" : "BM25",
+        vsearch: state.lang === "zh" ? "纯语义向量" : "Vector",
+        query_fast: state.lang === "zh" ? "快速混合" : "Fast Hybrid",
+        query: state.lang === "zh" ? "深度混合精排" : "Deep Hybrid"
+      };
+      const label = labels[state.lastSearchMode] || state.lastSearchMode;
+      const count = state.lastHits.length;
+      $("#search-meta").textContent = state.lang === "zh"
+        ? `${label} · ${count} 条结果 · ${state.lastSearchElapsed} ms`
+        : `${label} · ${count} hit(s) · ${state.lastSearchElapsed} ms`;
+      if (!count) {
+        $("#results-list").innerHTML = `<div class="empty-state">${state.lang === "zh" ? "未找到匹配文档，可尝试切换关键词或检查集合索引。" : "No hits found."}</div>`;
+      }
+    }
     if (state.lastData) {
       const vecs = Number(state.lastData.status?.vectors_embedded || 0);
       const badge = $("#offline-vec-badge");
@@ -316,6 +338,22 @@
           : (state.lang === "zh" ? "未启用 · 无需下载" : "Optional · No download");
         badge.classList.toggle("badge-accent", vecs > 0);
       }
+    }
+    if (rerenderDynamic && state.lastData) {
+      const formState = {
+        mirror: $("#set-hf-mirror").checked,
+        cpu: $("#set-force-cpu").checked,
+        port: $("#set-mcp-port").value,
+        index: $("#set-index-name").value,
+        bin: $("#set-custom-bin").value
+      };
+      renderState(state.lastData, false);
+      $("#set-hf-mirror").checked = formState.mirror;
+      $("#set-force-cpu").checked = formState.cpu;
+      $("#set-mcp-port").value = formState.port;
+      $("#set-index-name").value = formState.index;
+      $("#set-custom-bin").value = formState.bin;
+      if ($("#panel-mcp")?.classList.contains("active")) loadMcpConfigs();
     }
   }
 
@@ -364,10 +402,8 @@
     const lines = String(body || "").replace(/\r\n/g, "\n").split("\n");
     const lineSet = new Set();
 
-    if (includeHitAnchors) {
-      if (Number.isInteger(primaryHitLine) && primaryHitLine > 0) {
-        lineSet.add(primaryHitLine);
-      }
+    if (includeHitAnchors && Number.isInteger(primaryHitLine) && primaryHitLine > 0) {
+      lineSet.add(primaryHitLine);
       const key = normalizeFileKey(fileUri);
       for (const h of state.lastHits || []) {
         if (normalizeFileKey(h.file) === key && Number.isInteger(h.line) && h.line > 0) {
@@ -419,13 +455,22 @@
   }
 
   function highlightEscapedText(rawText, tokens) {
-    const escaped = escapeHtml(rawText);
-    if (!tokens || !tokens.length) return escaped || " ";
-    const sorted = Array.from(new Set(tokens.map((t) => escapeHtml(t)).filter((t) => t.length >= 2)))
+    const raw = String(rawText || "");
+    if (!tokens || !tokens.length) return escapeHtml(raw) || " ";
+    const sorted = Array.from(new Set(tokens.map(String).filter((token) => token.length >= 2)))
       .sort((a, b) => b.length - a.length);
-    if (!sorted.length) return escaped || " ";
-    const pattern = new RegExp(`(${sorted.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
-    return (escaped || " ").replace(pattern, '<mark class="inline-hit">$1</mark>');
+    if (!sorted.length) return escapeHtml(raw) || " ";
+    const pattern = new RegExp(`(${sorted.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+    let output = "";
+    let cursor = 0;
+    for (const match of raw.matchAll(pattern)) {
+      const index = match.index ?? 0;
+      output += escapeHtml(raw.slice(cursor, index));
+      output += `<mark class="inline-hit">${escapeHtml(match[0])}</mark>`;
+      cursor = index + match[0].length;
+    }
+    output += escapeHtml(raw.slice(cursor));
+    return output || " ";
   }
 
   function updateFindBarUi() {
@@ -512,11 +557,11 @@
   function renderMarkdown(md) {
     const blocks = [];
     let text = String(md || "").replace(/\r\n/g, "\n");
-    text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (_, lang, code, offset) => {
+    text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, (full, lang, code, offset) => {
       const idx = blocks.length;
       const startLine = text.slice(0, offset).split("\n").length + 1;
       blocks.push({ startLine, html: renderLineNumberedCode(code, startLine, `lang-${escapeHtml(lang)}`) });
-      return `\uE000BLOCK_${idx}\uE001\n`;
+      return `\uE000BLOCK_${idx}\uE001` + "\n".repeat(Math.max(0, full.split("\n").length - 1));
     });
 
     const lines = text.split("\n");
@@ -524,7 +569,7 @@
     let inList = false;
     lines.forEach((rawLine, idx) => {
       const lineNo = idx + 1;
-      let line = escapeHtml(rawLine);
+      let line = rawLine;
       if (line.startsWith("\uE000BLOCK_")) {
         if (inList) { out.push("</ul>"); inList = false; }
         const m = line.match(/^\uE000BLOCK_(\d+)\uE001/);
@@ -558,10 +603,20 @@
   }
 
   function inlineMd(s) {
-    return s
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
+    const text = String(s || "");
+    const codePattern = /`([^`]+)`/g;
+    let output = "";
+    let cursor = 0;
+    const formatText = (value) => escapeHtml(value)
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    for (const match of text.matchAll(codePattern)) {
+      const index = match.index ?? 0;
+      output += formatText(text.slice(cursor, index));
+      output += `<code>${escapeHtml(match[1])}</code>`;
+      cursor = index + match[0].length;
+    }
+    return output + formatText(text.slice(cursor));
   }
 
   function renderPreview() {
@@ -602,32 +657,43 @@
     }
   }
 
-  function renderState(data) {
+  function renderState(data, syncLanguage = true) {
     state.lastData = data;
-    if (data.settings && data.settings.lang && data.settings.lang !== state.lang) {
-      applyLang(data.settings.lang);
+    if (syncLanguage && data.settings && data.settings.lang && data.settings.lang !== state.lang) {
+      applyLang(data.settings.lang, false);
     }
 
     // Header pills
     const engPill = $("#pill-engine");
     engPill.classList.toggle("ok", data.engine_found);
     engPill.classList.toggle("warn", !data.engine_found);
-    $("#lbl-engine").textContent = data.engine_found ? "Ready" : "Missing";
+    $("#lbl-engine").textContent = data.engine_found
+      ? (state.lang === "zh" ? "已就绪" : "Ready")
+      : (state.lang === "zh" ? "缺失" : "Missing");
     $("#engine-banner").classList.toggle("hidden", data.engine_found);
 
     const mcpPill = $("#pill-mcp");
     mcpPill.classList.toggle("ok", data.mcp_running);
-    $("#lbl-mcp").textContent = data.mcp_running ? `ON :${data.mcp_port}` : "OFF";
+    $("#lbl-mcp").textContent = data.mcp_running
+      ? (state.lang === "zh" ? `运行中 :${data.mcp_port}` : `ON :${data.mcp_port}`)
+      : (state.lang === "zh" ? "已停止" : "OFF");
     $("#btn-mcp-start").disabled = data.mcp_running;
     $("#btn-mcp-stop").disabled = !data.mcp_running;
-    $("#mcp-uptime").textContent = data.mcp_running && data.mcp_uptime ? `up ${data.mcp_uptime}` : "";
+    $("#mcp-uptime").textContent = data.mcp_running && data.mcp_uptime
+      ? (state.lang === "zh" ? `运行 ${data.mcp_uptime} 秒` : `up ${data.mcp_uptime}s`)
+      : "";
 
     const taskPill = $("#pill-task");
     taskPill.classList.toggle("hidden", !data.task_running);
     taskPill.classList.toggle("running", data.task_running);
-    if (data.task_running) {
-      $("#lbl-task").textContent = `${data.task_kind || "task"}...`;
-    }
+    $("#lbl-task").textContent = data.task_running
+      ? `${data.task_kind || (state.lang === "zh" ? "任务" : "task")}...`
+      : (data.task_last_status || "idle");
+    $("#log-status").textContent = data.task_running
+      ? (state.lang === "zh" ? `${data.task_kind || "任务"} 运行中…` : `${data.task_kind || "task"} running...`)
+      : (state.lang === "zh"
+        ? ({ done: "已完成", error: "失败", idle: "空闲" }[data.task_last_status] || data.task_last_status || "空闲")
+        : (data.task_last_status || "idle"));
 
     // Milestones
     const ms = (data.settings && data.settings.milestones) || {};
@@ -635,6 +701,9 @@
     $("#ms-search").classList.toggle("done", !!ms.ran_search);
     $("#ms-mcp").classList.toggle("done", !!ms.configured_mcp);
     $("#ms-models").classList.toggle("done", !!ms.pulled_models || (data.status && Number(data.status.vectors_embedded) > 0));
+    const onboardingDone = (!!ms.added_collection || (data.collections && data.collections.length > 0))
+      && !!ms.ran_search && !!ms.configured_mcp;
+    $("#onboarding-strip").classList.toggle("hidden", onboardingDone);
 
     // Collection dropdown & list
     const cols = data.collections || [];
@@ -653,7 +722,7 @@
           <div>
             <strong>${escapeHtml(c.name)}</strong>
             <div class="col-meta">${escapeHtml(c.uri || "")} ${c.pattern ? `(${escapeHtml(c.pattern)})` : ""}</div>
-            <div class="muted">${escapeHtml(c.files || "-")} files · ${escapeHtml(c.updated || "")}</div>
+            <div class="muted">${escapeHtml(c.files || "-")} ${state.lang === "zh" ? "个文件" : "files"}${c.updated ? ` · ${state.lang === "zh" ? "引擎记录" : "Engine metadata"}: ${escapeHtml(c.updated)}` : ""}</div>
           </div>
           <button class="btn btn-danger btn-sm btn-remove-col" data-name="${escapeHtml(c.name)}" type="button">${state.lang === "zh" ? "移除" : "Remove"}</button>
         </div>
@@ -680,8 +749,10 @@
     $("#st-pending").textContent = st.pending_vectors || "0";
     $("#st-size").textContent = st.size || "-";
     $("#st-cols-count").textContent = String(cols.length);
-    $("#col-stats-badge").textContent = `${cols.length} collections`;
-    $("#status-summary").textContent = st.updated_ago ? `updated ${st.updated_ago}` : "";
+    $("#col-stats-badge").textContent = state.lang === "zh" ? `${cols.length} 个集合` : `${cols.length} collections`;
+    $("#status-summary").textContent = st.updated_ago
+      ? (state.lang === "zh" ? `索引更新 ${st.updated_ago}` : `Index updated ${st.updated_ago}`)
+      : "";
     const vecBadge = $("#offline-vec-badge");
     if (vecBadge) {
       vecBadge.textContent = vecs > 0
@@ -718,36 +789,47 @@
     try {
       const data = await api("/api/mcp/configs");
       const grid = $("#mcp-clients-grid");
-      grid.innerHTML = (data.targets || []).map((t) => `
-        <div class="client-card">
-          <div class="client-head">
-            <strong>${escapeHtml(t.name)}</strong>
-            <span class="badge ${t.configured ? "badge-accent" : ""}">${t.configured ? "Configured" : (t.exists ? "Detected" : "New File")}</span>
+      grid.innerHTML = (data.targets || []).map((t) => {
+        const transport = t.current_transport === "http" ? "http" : "stdio";
+        const snippet = transport === "http" ? t.snippet_http : t.snippet_stdio;
+        const status = t.configured
+          ? (state.lang === "zh" ? "已配置" : "Configured")
+          : (t.exists
+            ? (state.lang === "zh" ? "已检测" : "Detected")
+            : (state.lang === "zh" ? "新建配置" : "New File"));
+        return `
+          <div class="client-card">
+            <div class="client-head">
+              <strong>${escapeHtml(t.name)}</strong>
+              <span class="badge ${t.configured ? "badge-accent" : ""}">${status}</span>
+            </div>
+            <div class="client-path">${escapeHtml(t.config_path)}</div>
+            <div class="client-actions">
+              <button class="btn btn-primary btn-sm btn-apply-mcp" data-id="${escapeHtml(t.id)}" data-tx="stdio" type="button">
+                ${state.lang === "zh" ? "一键写入 stdio" : "Apply stdio"}
+              </button>
+              <button class="btn btn-secondary btn-sm btn-apply-mcp" data-id="${escapeHtml(t.id)}" data-tx="http" type="button">
+                ${state.lang === "zh" ? "写入 HTTP 常驻" : "Apply HTTP"}
+              </button>
+              <button class="btn btn-ghost btn-sm btn-copy-snippet" data-id="${escapeHtml(t.id)}" type="button">
+                ${state.lang === "zh" ? `复制 ${transport} JSON` : `Copy ${transport} JSON`}
+              </button>
+            </div>
+            <pre class="snippet-pre">${escapeHtml(snippet)}</pre>
           </div>
-          <div class="client-path">${escapeHtml(t.config_path)}</div>
-          <div class="client-actions">
-            <button class="btn btn-primary btn-sm btn-apply-mcp" data-id="${escapeHtml(t.id)}" data-tx="stdio" type="button">
-              ${state.lang === "zh" ? "一键写入 stdio" : "Apply stdio"}
-            </button>
-            <button class="btn btn-secondary btn-sm btn-apply-mcp" data-id="${escapeHtml(t.id)}" data-tx="http" type="button">
-              ${state.lang === "zh" ? "写入 HTTP 常驻" : "Apply HTTP"}
-            </button>
-            <button class="btn btn-ghost btn-sm btn-copy-snippet" data-id="${escapeHtml(t.id)}" type="button">
-              ${state.lang === "zh" ? "复制 JSON" : "Copy JSON"}
-            </button>
-          </div>
-          <pre class="snippet-pre">${escapeHtml(t.snippet_stdio)}</pre>
-        </div>
-      `).join("");
+        `;
+      }).join("");
 
       $$(".btn-copy-snippet").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const id = btn.getAttribute("data-id");
           const target = (data.targets || []).find((x) => x.id === id);
           if (!target) return;
+          const transport = target.current_transport === "http" ? "http" : "stdio";
+          const snippet = transport === "http" ? target.snippet_http : target.snippet_stdio;
           try {
-            await navigator.clipboard.writeText(target.snippet_stdio);
-            showToast(state.lang === "zh" ? "已复制 MCP stdio JSON 配置" : "Copied MCP stdio JSON snippet");
+            await navigator.clipboard.writeText(snippet);
+            showToast(state.lang === "zh" ? `已复制 MCP ${transport} JSON 配置` : `Copied MCP ${transport} JSON snippet`);
           } catch {
             showToast(state.lang === "zh" ? "请手动复制下方 JSON 片段" : "Please copy the JSON snippet below", true);
           }
@@ -763,7 +845,7 @@
               method: "POST",
               body: JSON.stringify({ client_id, transport })
             });
-            showToast(`Updated ${res.path}`);
+            showToast(state.lang === "zh" ? `已更新 ${res.path}` : `Updated ${res.path}`);
             loadMcpConfigs();
             refreshState();
           } catch (err) {
@@ -783,7 +865,11 @@
         $("#task-log-box").textContent = data.logs.join("\n");
         $("#task-log-box").scrollTop = $("#task-log-box").scrollHeight;
       }
-      $("#log-status").textContent = data.running ? `${data.kind} running...` : (data.last_status || "idle");
+      $("#log-status").textContent = data.running
+        ? (state.lang === "zh" ? `${data.kind} 运行中…` : `${data.kind} running...`)
+        : (state.lang === "zh"
+          ? ({ done: "已完成", error: "失败", idle: "空闲" }[data.last_status] || data.last_status || "空闲")
+          : (data.last_status || "idle"));
     } catch {
       // ignore initial empty state
     }
@@ -800,7 +886,9 @@
         if (box.textContent === "等待任务触发...") box.textContent = "";
         box.textContent += (box.textContent ? "\n" : "") + evt.line;
         box.scrollTop = box.scrollHeight;
-        $("#log-status").textContent = `${evt.kind}: ${evt.status}`;
+        $("#log-status").textContent = evt.status === "warning"
+          ? evt.line
+          : `${evt.kind}: ${evt.status}`;
         if (evt.status === "done" || evt.status === "error") {
           refreshState();
         }
@@ -895,13 +983,27 @@
     $("#form-search").addEventListener("submit", async (e) => {
       e.preventDefault();
       const query = $("#search-query").value.trim();
-      if (!query) return;
+      if (!query) {
+        const message = state.lang === "zh" ? "请先输入要检索的内容。" : "Enter a search query first.";
+        $("#search-meta").textContent = message;
+        showToast(message, true);
+        $("#search-query").focus();
+        return;
+      }
       const drawerOpen = !$("#offline-search-drawer").classList.contains("hidden");
       const mode = drawerOpen ? ($("#search-mode").value || "search") : "search";
       const collection = $("#search-collection").value || null;
       const limit = Number($("#search-limit").value) || 20;
       const btn = $("#btn-search");
       btn.disabled = true;
+      state.currentDoc = null;
+      state.currentHitLine = null;
+      state.docMatches = [];
+      state.activeMatchIdx = -1;
+      state.loadToken += 1;
+      updateFindBarUi();
+      $("#preview-title").textContent = I18N[state.lang].preview_heading;
+      $("#preview-body").innerHTML = `<div class="empty-state">${escapeHtml(I18N[state.lang].preview_empty)}</div>`;
       const t0 = performance.now();
       $("#search-meta").textContent = mode === "query"
         ? I18N[state.lang].searching_deep
@@ -915,12 +1017,15 @@
         const hits = res.hits || [];
         state.lastQuery = query;
         state.lastHits = hits;
+        state.lastSearchMode = res.mode;
+        state.lastSearchElapsed = elapsed;
         state.currentDoc = null;
         state.currentHitLine = null;
         state.docMatches = [];
         state.activeMatchIdx = -1;
         state.loadToken += 1;
         updateFindBarUi();
+        $("#preview-title").textContent = I18N[state.lang].preview_heading;
         $("#preview-body").innerHTML = `<div class="empty-state">${escapeHtml(I18N[state.lang].preview_empty)}</div>`;
         $("#results-count").textContent = `${hits.length}`;
         const modeLabels = {
@@ -989,7 +1094,7 @@
       }
     });
 
-    $(".preview-pane").addEventListener("keydown", (e) => {
+    document.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && state.currentDoc) {
         e.preventDefault();
         const inp = $("#preview-find-input");
@@ -1025,6 +1130,7 @@
         showToast("Collection indexed!");
         $("#col-path").value = "";
         $("#col-name").value = "";
+        $("#col-mask").value = "";
         refreshState();
       } catch (err) {
         showToast(err.message, true);
@@ -1062,6 +1168,9 @@
       try {
         const res = await api("/api/index/reset", { method: "POST" });
         state.lastHits = [];
+        state.lastQuery = "";
+        state.lastSearchMode = "search";
+        state.lastSearchElapsed = 0;
         state.currentDoc = null;
         state.currentHitLine = null;
         state.docMatches = [];
@@ -1069,6 +1178,8 @@
         updateFindBarUi();
         $("#results-list").innerHTML = `<div class="empty-state">${escapeHtml(I18N[state.lang].search_empty_hint)}</div>`;
         $("#results-count").textContent = "0";
+        $("#search-meta").textContent = I18N[state.lang].search_hint_line;
+        $("#preview-title").textContent = I18N[state.lang].preview_heading;
         $("#preview-body").innerHTML = `<div class="empty-state">${escapeHtml(I18N[state.lang].preview_empty)}</div>`;
         const count = (res.result && res.result.removed_files && res.result.removed_files.length) || 0;
         showToast(state.lang === "zh"
@@ -1077,6 +1188,7 @@
         refreshState();
       } catch (err) {
         showToast(err.message, true);
+        refreshState();
       } finally {
         btn.disabled = false;
       }
@@ -1090,16 +1202,20 @@
         refreshState();
       } catch (err) {
         showToast(err.message, true);
+        refreshState();
       }
     });
 
     $("#btn-mcp-stop").addEventListener("click", async () => {
       try {
-        await api("/api/mcp/stop", { method: "POST" });
-        showToast("MCP HTTP stopped");
+        const res = await api("/api/mcp/stop", { method: "POST" });
+        showToast(res.stopped
+          ? (state.lang === "zh" ? "已停止 MemeDesk 管理的 MCP HTTP 服务" : "Stopped the managed MCP HTTP server")
+          : (state.lang === "zh" ? "当前没有由 MemeDesk 管理的 MCP 进程可停止" : "There is no MemeDesk-managed MCP process to stop"));
         refreshState();
       } catch (err) {
         showToast(err.message, true);
+        refreshState();
       }
     });
 

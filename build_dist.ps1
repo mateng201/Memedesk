@@ -6,6 +6,7 @@ Set-Location $Root
 $DistDir = Join-Path $Root "dist"
 $StageDir = Join-Path $DistDir "stage_build"
 $ZipPath = Join-Path $DistDir "MemeDesk-win64-portable.zip"
+$ExtractDir = Join-Path $DistDir "MemeDesk-win64-portable"
 
 if (-not (Test-Path -LiteralPath $DistDir -PathType Container)) {
     throw "Distribution directory does not exist: $DistDir"
@@ -71,5 +72,16 @@ finally {
     }
 }
 
+$ResolvedDist = (Resolve-Path -LiteralPath $DistDir).Path
+if (Test-Path -LiteralPath $ExtractDir) {
+    $ResolvedExtract = (Resolve-Path -LiteralPath $ExtractDir).Path
+    $ExpectedExtract = [System.IO.Path]::GetFullPath((Join-Path $ResolvedDist "MemeDesk-win64-portable"))
+    if (-not [string]::Equals($ResolvedExtract, $ExpectedExtract, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to replace extraction path outside the expected dist folder: $ResolvedExtract"
+    }
+    Remove-Item -LiteralPath $ExtractDir -Recurse -Force
+}
+Expand-Archive -LiteralPath $ZipPath -DestinationPath $ExtractDir -Force
+
 Write-Host "[4/4] Done!"
-Get-Item $ReleaseExe, $ZipPath | Format-Table Name, Length, LastWriteTime
+Get-Item $ReleaseExe, $ZipPath, $ExtractDir | Format-Table Name, Length, LastWriteTime

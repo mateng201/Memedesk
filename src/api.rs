@@ -14,9 +14,10 @@ use tokio_stream::wrappers::BroadcastStream;
 
 use crate::engine::{
     AppState, CollectionInfo, IndexStoragePaths, Settings, StatusSummary, check_mcp_health,
-    download_official_engine, parse_collections, parse_doctor, parse_get_doc, parse_search_json,
-    parse_status, reset_active_index, resolve_active_index_paths, resolve_meme_binary,
-    run_capture, save_settings, start_mcp_http, start_streaming_task, stop_mcp_http,
+    download_official_engine, is_valid_index_name, parse_collections, parse_doctor, parse_get_doc,
+    parse_search_json, parse_status, reset_active_index, resolve_active_index_paths,
+    resolve_meme_binary, run_capture, save_settings, start_mcp_http, start_streaming_task,
+    stop_mcp_http,
 };
 use crate::mcp_config;
 
@@ -90,7 +91,7 @@ pub async fn get_state(State(state): State<Arc<AppState>>) -> Response {
 pub struct UpdateSettingsReq {
     pub use_hf_mirror: Option<bool>,
     pub force_cpu: Option<bool>,
-    pub mcp_port: Option<u16>,
+    pub mcp_port: Option<serde_json::Value>,
     pub index_name: Option<String>,
     pub custom_meme_bin: Option<String>,
     pub lang: Option<String>,
@@ -100,32 +101,38 @@ pub async fn post_settings(
     State(state): State<Arc<AppState>>,
     Json(req): Json<UpdateSettingsReq>,
 ) -> Response {
-    if req
-        .index_name
+    if req.index_name.as_deref().is_some_and(|value| {
+        let value = value.trim();
+        !value.is_empty() && !is_valid_index_name(value)
+    }) || req.custom_meme_bin.as_deref().is_some_and(|value| {
+        let value = value.trim();
+        value.len() > 4096
+            || value.chars().any(char::is_control)
+            || (!value.is_empty() && !std::path::Path::new(value).is_file())
+    }) || req.mcp_port.as_ref().is_some_and(|port| {
+        !port
+            .as_u64()
+            .is_some_and(|port| (1024..=65535).contains(&port))
+    }) || req
+        .lang
         .as_deref()
-        .is_some_and(|value| value.trim().len() > 128 || value.chars().any(char::is_control))
-        || req
-            .custom_meme_bin
-            .as_deref()
-            .is_some_and(|value| value.trim().len() > 4096 || value.chars().any(char::is_control))
-        || req
-            .lang
-            .as_deref()
-            .is_some_and(|value| !matches!(value, "zh" | "en"))
+        .is_some_and(|value| !matches!(value, "zh" | "en"))
     {
-        return err_json(StatusCode::BAD_REQUEST, "Settings contain an invalid value");
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "Settings contain an invalid index name, port, engine path, or language",
+        );
     }
-    let mut s = state.settings.lock().await;
+    let mut current = state.settings.lock().await;
+    let mut s = current.clone();
     if let Some(v) = req.use_hf_mirror {
         s.use_hf_mirror = v;
     }
     if let Some(v) = req.force_cpu {
         s.force_cpu = v;
     }
-    if let Some(v) = req.mcp_port
-        && v >= 1024
-    {
-        s.mcp_port = v;
+    if let Some(v) = req.mcp_port.and_then(|port| port.as_u64()) {
+        s.mcp_port = v as u16;
     }
     if let Some(v) = req.index_name {
         let t = v.trim();
@@ -149,7 +156,8 @@ pub async fn post_settings(
     if let Err(e) = save_settings(&state.settings_path, &s) {
         return err_json(StatusCode::INTERNAL_SERVER_ERROR, e);
     }
-    Json(json!({ "ok": true, "settings": *s })).into_response()
+    *current = s.clone();
+    Json(json!({ "ok": true, "settings": s })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -161,11 +169,11 @@ pub async fn post_engine_download(
     State(state): State<Arc<AppState>>,
     Json(req): Json<DownloadEngineReq>,
 ) -> Response {
-    if req
-        .mirror_prefix
-        .as_deref()
-        .is_some_and(|prefix| prefix.len() > 512 || prefix.chars().any(char::is_control))
-    {
+    if req.mirror_prefix.as_deref().is_some_and(|prefix| {
+        prefix.len() > 512
+            || prefix.chars().any(char::is_control)
+            || (!prefix.trim().is_empty() && !prefix.trim().starts_with("https://"))
+    }) {
         return err_json(StatusCode::BAD_REQUEST, "Mirror prefix is invalid");
     }
     match download_official_engine(&state.http, req.mirror_prefix.as_deref()).await {
@@ -198,7 +206,11 @@ pub async fn post_search(
         return err_json(StatusCode::PRECONDITION_FAILED, "meme binary not found");
     };
 
-    let collection = req.collection.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let collection = req
+        .collection
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let arg_strings = build_search_args(query_text, mode, limit, collection);
     let args: Vec<&str> = arg_strings.iter().map(String::as_str).collect();
 
@@ -213,8 +225,7 @@ pub async fn post_search(
                     let mut s = state.settings.lock().await;
                     s.milestones.ran_search = true;
                     let _ = save_settings(&state.settings_path, &s);
-                    Json(json!({ "ok": true, "mode": mode, "hits": hits }))
-                        .into_response()
+                    Json(json!({ "ok": true, "mode": mode, "hits": hits })).into_response()
                 }
                 Err(e) => err_json(StatusCode::INTERNAL_SERVER_ERROR, e),
             }
@@ -293,6 +304,12 @@ pub struct DocQuery {
 pub async fn get_doc(State(state): State<Arc<AppState>>, Query(q): Query<DocQuery>) -> Response {
     if q.path.trim().is_empty() || q.path.len() > 4096 || q.path.chars().any(char::is_control) {
         return err_json(StatusCode::BAD_REQUEST, "Document path is empty or invalid");
+    }
+    if q.path.trim().starts_with('-') {
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "Document path cannot begin with a CLI option marker",
+        );
     }
     let doc_path = match normalize_document_path(q.path.trim()) {
         Ok(path) => path,
@@ -428,6 +445,9 @@ fn validate_search_request(req: &SearchReq) -> Result<(), &'static str> {
     if query.len() > 4096 || query.chars().any(char::is_control) {
         return Err("Query must be a single line and at most 4096 bytes");
     }
+    if query.starts_with('-') {
+        return Err("Query cannot begin with a CLI option marker");
+    }
     if req
         .mode
         .as_deref()
@@ -438,11 +458,11 @@ fn validate_search_request(req: &SearchReq) -> Result<(), &'static str> {
     if req.limit.is_some_and(|limit| !(1..=100).contains(&limit)) {
         return Err("Search limit must be between 1 and 100");
     }
-    if req
-        .collection
-        .as_deref()
-        .is_some_and(|name| name.trim().len() > 128 || name.chars().any(char::is_control))
-    {
+    if req.collection.as_deref().is_some_and(|name| {
+        name.trim().len() > 128
+            || name.chars().any(char::is_control)
+            || name.trim().starts_with('-')
+    }) {
         return Err("Collection name is too long or invalid");
     }
     Ok(())
@@ -471,9 +491,15 @@ fn normalize_document_path(path: &str) -> Result<String, String> {
             .map_err(|e| format!("Cannot resolve document path: {e}"))?
             .join(path_buf)
     };
-    // Resolve `./README.md` without canonicalizing: Windows canonicalization
+    // Resolve dot segments without canonicalizing: Windows canonicalization
     // adds the `\\?\` extended prefix, which the engine CLI does not accept.
-    Ok(absolute.to_string_lossy().into_owned())
+    let mut normalized = std::path::PathBuf::new();
+    for component in absolute.components() {
+        if !matches!(component, std::path::Component::CurDir) {
+            normalized.push(component.as_os_str());
+        }
+    }
+    Ok(normalized.to_string_lossy().into_owned())
 }
 
 fn percent_decode(input: &str) -> Option<String> {
@@ -518,7 +544,16 @@ pub async fn post_collection_add(
     if path_str.is_empty() || path_str.len() > 4096 || path_str.chars().any(char::is_control) {
         return err_json(StatusCode::BAD_REQUEST, "Folder path is required");
     }
-    if req.name.as_deref().is_some_and(|v| v.trim().len() > 128)
+    if path_str.starts_with('-') {
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "Folder path cannot begin with a CLI option marker",
+        );
+    }
+    if req
+        .name
+        .as_deref()
+        .is_some_and(|v| v.trim().len() > 128 || v.chars().any(char::is_control))
         || req
             .mask
             .as_deref()
@@ -529,18 +564,42 @@ pub async fn post_collection_add(
             "Collection name or file mask is invalid",
         );
     }
+    let _write_guard = match state.index_write.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => return err_json(StatusCode::CONFLICT, "Another index write is in progress"),
+    };
     let settings = state.settings.lock().await.clone();
     let Some(bin) = resolve_meme_binary(&settings) else {
         return err_json(StatusCode::PRECONDITION_FAILED, "meme binary not found");
     };
 
     let mut args = vec!["collection", "add", path_str];
-    let name_owned;
-    if let Some(n) = req.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        name_owned = n.to_owned();
-        args.push("--name");
-        args.push(&name_owned);
+    let derived_name = std::path::Path::new(path_str)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("collection");
+    let name_owned = req
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(derived_name)
+        .to_owned();
+    if name_owned.len() > 128 || name_owned.chars().any(char::is_control) {
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "Derived collection name is too long or invalid",
+        );
     }
+    if name_owned.starts_with('-') {
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "Collection name cannot begin with a CLI option marker",
+        );
+    }
+    args.push("--name");
+    args.push(&name_owned);
     let mask_owned;
     if let Some(m) = req.mask.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         mask_owned = m.to_owned();
@@ -581,6 +640,16 @@ pub async fn post_collection_remove(
             "Collection name is empty or invalid",
         );
     }
+    if req.name.trim().starts_with('-') {
+        return err_json(
+            StatusCode::BAD_REQUEST,
+            "Collection name cannot begin with a CLI option marker",
+        );
+    }
+    let _write_guard = match state.index_write.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => return err_json(StatusCode::CONFLICT, "Another index write is in progress"),
+    };
     let settings = state.settings.lock().await.clone();
     let Some(bin) = resolve_meme_binary(&settings) else {
         return err_json(StatusCode::PRECONDITION_FAILED, "meme binary not found");
@@ -644,7 +713,15 @@ pub async fn get_task_stream(
             let payload = serde_json::to_string(&ev).unwrap_or_default();
             Some(Ok(Event::default().data(payload)))
         }
-        Err(_) => None,
+        Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(skipped)) => {
+            let warning = json!({
+                "job_id": 0,
+                "kind": "system",
+                "status": "warning",
+                "line": format!("Task log stream skipped {skipped} lines; refresh the log to see the full recent output.")
+            });
+            Some(Ok(Event::default().data(warning.to_string())))
+        }
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
@@ -869,9 +946,21 @@ mod tests {
         assert!(validate_search_request(&invalid).is_err());
     }
 
+    fn isolated_state(name: &str) -> Arc<AppState> {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "memedesk-api-{name}-{}-{unique}.json",
+            std::process::id()
+        ));
+        AppState::with_settings_path(path, None, None)
+    }
+
     #[tokio::test]
     async fn state_endpoint_returns_json() {
-        let state = AppState::new(None, None);
+        let state = isolated_state("state");
         let app = build_api_router(state);
         let resp = app
             .oneshot(
@@ -887,7 +976,7 @@ mod tests {
 
     #[tokio::test]
     async fn reset_index_returns_conflict_while_task_is_running() {
-        let state = AppState::new(None, None);
+        let state = isolated_state("reset");
         {
             let mut task = state.task.lock().await;
             task.running = true;

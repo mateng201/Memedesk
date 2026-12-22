@@ -7,6 +7,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::io::BufReader;
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, broadcast};
@@ -172,23 +173,51 @@ pub struct AppState {
     pub task: Mutex<TaskState>,
     pub task_tx: broadcast::Sender<TaskEvent>,
     pub http: reqwest::Client,
+    pub index_write: Arc<Mutex<()>>,
 }
 
 impl AppState {
     pub fn new(cli_index: Option<String>, cli_bin: Option<String>) -> Arc<Self> {
-        let settings_path = default_settings_path();
+        Self::with_settings_path(default_settings_path(), cli_index, cli_bin)
+    }
+
+    pub(crate) fn with_settings_path(
+        settings_path: PathBuf,
+        cli_index: Option<String>,
+        cli_bin: Option<String>,
+    ) -> Arc<Self> {
         let mut settings = load_settings(&settings_path);
-        if cli_index.is_some() {
-            settings.index_name = cli_index;
+        if settings
+            .index_name
+            .as_deref()
+            .is_some_and(|name| !is_valid_index_name(name))
+        {
+            settings.index_name = None;
         }
-        if cli_bin.is_some() {
-            settings.custom_meme_bin = cli_bin;
+        if settings.mcp_port < 1024 {
+            settings.mcp_port = Settings::default().mcp_port;
+        }
+        if let Some(index) = cli_index {
+            settings.index_name = Some(index);
+        }
+        if let Some(bin) = cli_bin {
+            settings.custom_meme_bin = Some(bin);
         }
         let (task_tx, _) = broadcast::channel(128);
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let previous = attempt.previous().last();
+                if previous
+                    .is_some_and(|url| url.scheme() == "https" && attempt.url().scheme() != "https")
+                {
+                    attempt.stop()
+                } else {
+                    attempt.follow()
+                }
+            }))
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .expect("valid reqwest client configuration");
         Arc::new(Self {
             settings: Mutex::new(settings),
             settings_path,
@@ -196,8 +225,20 @@ impl AppState {
             task: Mutex::new(TaskState::default()),
             task_tx,
             http,
+            index_write: Arc::new(Mutex::new(())),
         })
     }
+}
+
+pub fn is_valid_index_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 64
+        && bytes[0].is_ascii_alphanumeric()
+        && !name.contains("..")
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 pub fn default_settings_path() -> PathBuf {
@@ -250,8 +291,7 @@ pub fn resolve_active_index_paths(settings: &Settings) -> IndexStoragePaths {
     let index_name = settings
         .index_name
         .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|name| is_valid_index_name(name))
         .unwrap_or("index")
         .to_owned();
 
@@ -274,12 +314,44 @@ pub fn resolve_active_index_paths(settings: &Settings) -> IndexStoragePaths {
 
 pub fn load_settings(path: &Path) -> Settings {
     match std::fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+        Ok(raw) => {
+            let mut settings = serde_json::from_str::<Settings>(&raw).unwrap_or_default();
+            if settings
+                .index_name
+                .as_deref()
+                .is_some_and(|name| !is_valid_index_name(name))
+            {
+                settings.index_name = None;
+            }
+            if settings.mcp_port < 1024 {
+                settings.mcp_port = Settings::default().mcp_port;
+            }
+            settings
+        }
         Err(_) => Settings::default(),
     }
 }
 
 pub fn save_settings(path: &Path, settings: &Settings) -> Result<(), String> {
+    if settings
+        .index_name
+        .as_deref()
+        .is_some_and(|name| !is_valid_index_name(name))
+    {
+        return Err("Invalid index name".to_owned());
+    }
+    if settings.mcp_port < 1024 {
+        return Err("MCP port must be between 1024 and 65535".to_owned());
+    }
+    if let Some(custom) = settings
+        .custom_meme_bin
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        && (custom.chars().any(char::is_control) || !Path::new(custom).is_file())
+    {
+        return Err("Custom meme executable path does not point to a file".to_owned());
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("create config dir: {e}"))?;
     }
@@ -354,11 +426,14 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
 pub fn resolve_meme_binary(settings: &Settings) -> Option<PathBuf> {
     let bin_name = if cfg!(windows) { "meme.exe" } else { "meme" };
 
-    if let Some(custom) = &settings.custom_meme_bin {
-        let p = PathBuf::from(custom);
-        if p.is_file() {
-            return Some(p);
-        }
+    if let Some(custom) = settings
+        .custom_meme_bin
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+    {
+        let path = PathBuf::from(custom);
+        return path.is_file().then_some(path);
     }
     if let Ok(env_bin) = std::env::var("MEME_BIN") {
         let p = PathBuf::from(env_bin);
@@ -393,28 +468,60 @@ pub fn resolve_meme_binary(settings: &Settings) -> Option<PathBuf> {
     None
 }
 
-pub fn release_asset_info() -> Option<(&'static str, String)> {
-    let (target, ext) = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => ("x86_64-pc-windows-msvc", "zip"),
-        ("macos", "aarch64") => ("aarch64-apple-darwin", "tar.gz"),
-        ("linux", "x86_64") => ("x86_64-unknown-linux-gnu", "tar.gz"),
-        ("linux", "aarch64") => ("aarch64-unknown-linux-gnu", "tar.gz"),
+pub fn release_asset_info() -> Option<(&'static str, String, &'static str)> {
+    let (target, ext, sha256) = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => (
+            "x86_64-pc-windows-msvc",
+            "zip",
+            "2cb7fb15399732e6d2bc8c1526c2974d440534f8c8c79f4493fea4b7d937406d",
+        ),
+        ("macos", "aarch64") => (
+            "aarch64-apple-darwin",
+            "tar.gz",
+            "800a3e98f9e3970087fa0fba567efad78ace4d46e552562239b6750d23a35fba",
+        ),
+        ("linux", "x86_64") => (
+            "x86_64-unknown-linux-gnu",
+            "tar.gz",
+            "dd77c09d781d9256ac3016b244aba0677fbb975f27c9b58d4d485c9e22e23ca6",
+        ),
+        ("linux", "aarch64") => (
+            "aarch64-unknown-linux-gnu",
+            "tar.gz",
+            "c6a2b565ed1b4bb989a271797c051fd8e1cd16cbd1d2010fe076ab87becfd31a",
+        ),
         _ => return None,
     };
     let filename = format!("meme-{OFFICIAL_VERSION}-{target}.{ext}");
     let url =
         format!("https://github.com/qntx/meme/releases/download/v{OFFICIAL_VERSION}/{filename}");
-    Some((ext, url))
+    Some((ext, url, sha256))
 }
 
 pub async fn download_official_engine(
     http: &reqwest::Client,
     mirror_prefix: Option<&str>,
 ) -> Result<PathBuf, String> {
-    let (ext, raw_url) = release_asset_info()
+    let (ext, raw_url, expected_sha256) = release_asset_info()
         .ok_or_else(|| "Unsupported OS/ARCH for prebuilt meme binary".to_owned())?;
     let url = match mirror_prefix.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(prefix) => format!("{}/{}", prefix.trim_end_matches('/'), raw_url),
+        Some(prefix) => {
+            let parsed = reqwest::Url::parse(prefix)
+                .map_err(|_| "Mirror prefix must be a valid HTTPS URL".to_owned())?;
+            if parsed.scheme() != "https"
+                || parsed.host_str().is_none()
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+                || parsed.query().is_some()
+                || parsed.fragment().is_some()
+            {
+                return Err(
+                    "Mirror prefix must be a valid HTTPS URL without credentials or query"
+                        .to_owned(),
+                );
+            }
+            format!("{}/{}", prefix.trim_end_matches('/'), raw_url)
+        }
         None => raw_url,
     };
 
@@ -424,6 +531,9 @@ pub async fn download_official_engine(
         .send()
         .await
         .map_err(|e| format!("Download request failed: {e}"))?;
+    if resp.url().scheme() != "https" {
+        return Err("Engine download was redirected away from HTTPS".to_owned());
+    }
     if !resp.status().is_success() {
         return Err(format!("Download failed with HTTP {}", resp.status()));
     }
@@ -446,7 +556,31 @@ pub async fn download_official_engine(
         bytes.extend_from_slice(&chunk);
     }
 
+    let digest = Sha256::digest(&bytes);
+    let mut actual_sha256 = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(actual_sha256, "{byte:02x}");
+    }
+    if actual_sha256 != expected_sha256 {
+        return Err(format!(
+            "Engine archive SHA-256 mismatch (expected {expected_sha256}, got {actual_sha256})"
+        ));
+    }
+
     let dest_dir = engine_cache_bin_dir();
+    tokio::task::spawn_blocking(move || extract_verified_engine_archive(ext, bytes, dest_dir))
+        .await
+        .map_err(|e| format!("Engine extraction task failed: {e}"))?
+}
+
+fn extract_verified_engine_archive(
+    ext: &'static str,
+    bytes: Vec<u8>,
+    dest_dir: PathBuf,
+) -> Result<PathBuf, String> {
+    use std::io::Read;
+
     std::fs::create_dir_all(&dest_dir).map_err(|e| format!("create bin dir: {e}"))?;
 
     if ext == "zip" {
@@ -457,7 +591,7 @@ pub async fn download_official_engine(
         }
         let mut found = None;
         for i in 0..archive.len() {
-            let mut file = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
+            let file = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
             let name = file.name().to_owned();
             let is_binary = Path::new(&name)
                 .file_name()
@@ -469,8 +603,16 @@ pub async fn download_official_engine(
                 }
                 let out_path = dest_dir.join("meme.exe");
                 let mut binary = Vec::with_capacity(file.size() as usize);
-                std::io::Read::read_to_end(&mut file, &mut binary)
+                let mut limited = file.take((MAX_ENGINE_BINARY_BYTES + 1) as u64);
+                limited
+                    .read_to_end(&mut binary)
                     .map_err(|e| format!("read binary from zip: {e}"))?;
+                if binary.len() > MAX_ENGINE_BINARY_BYTES {
+                    return Err("Engine binary exceeds the 64 MiB size limit".to_owned());
+                }
+                if binary.is_empty() {
+                    return Err("Extracted meme binary is empty".to_owned());
+                }
                 atomic_write(&out_path, &binary).map_err(|e| format!("write binary: {e}"))?;
                 found = Some(out_path);
             }
@@ -486,15 +628,15 @@ pub async fn download_official_engine(
                 .as_nanos()
         ));
         std::fs::write(&tar_path, &bytes).map_err(|e| format!("write tar.gz: {e}"))?;
-        // Stream only the expected executable entry; never extract arbitrary
-        // archive paths or links into the user's cache directory.
-        let extraction = async {
-            let listing = Command::new("tar")
+        let extraction = (|| {
+            let listing = std::process::Command::new("tar")
                 .args(["-tzf"])
                 .arg(&tar_path)
                 .output()
-                .await
                 .map_err(|e| format!("tar listing failed: {e}"))?;
+            if !listing.status.success() {
+                return Err("Could not list engine archive".to_owned());
+            }
             let listing_text = String::from_utf8_lossy(&listing.stdout);
             let entry = listing_text
                 .lines()
@@ -503,34 +645,30 @@ pub async fn download_official_engine(
                     Path::new(name).file_name().and_then(|file| file.to_str()) == Some("meme")
                 })
                 .ok_or_else(|| "Archive did not contain meme binary".to_owned())?;
-            let mut child = Command::new("tar")
+            let mut child = std::process::Command::new("tar")
                 .args(["-xOzf"])
                 .arg(&tar_path)
                 .arg("--")
                 .arg(entry)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
-                .kill_on_drop(true)
                 .spawn()
                 .map_err(|e| format!("tar extraction failed: {e}"))?;
             let Some(stdout) = child.stdout.take() else {
                 return Err("tar extraction did not provide output".to_owned());
             };
-            use tokio::io::AsyncReadExt;
             let mut binary = Vec::new();
-            let mut limited_stdout = stdout.take((MAX_ENGINE_BINARY_BYTES + 1) as u64);
-            limited_stdout
+            let mut limited = stdout.take((MAX_ENGINE_BINARY_BYTES + 1) as u64);
+            limited
                 .read_to_end(&mut binary)
-                .await
                 .map_err(|e| format!("read extracted binary: {e}"))?;
             if binary.len() > MAX_ENGINE_BINARY_BYTES {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
+                let _ = child.kill();
+                let _ = child.wait();
                 return Err("Engine binary exceeds the 64 MiB size limit".to_owned());
             }
             let status = child
                 .wait()
-                .await
                 .map_err(|e| format!("wait for tar extraction: {e}"))?;
             if !status.success() {
                 return Err("Archive did not contain a readable meme binary".to_owned());
@@ -538,9 +676,8 @@ pub async fn download_official_engine(
             if binary.is_empty() {
                 return Err("Extracted meme binary is empty".to_owned());
             }
-            Ok::<_, String>(binary)
-        }
-        .await;
+            Ok(binary)
+        })();
         let _ = std::fs::remove_file(&tar_path);
         let binary = extraction?;
         let bin = dest_dir.join("meme");
@@ -557,10 +694,12 @@ pub async fn download_official_engine(
 
 pub fn build_command(bin: &Path, settings: &Settings, args: &[&str]) -> Command {
     let mut cmd = Command::new(bin);
-    if let Some(idx) = &settings.index_name
-        && !idx.trim().is_empty()
+    if let Some(idx) = settings
+        .index_name
+        .as_deref()
+        .filter(|name| is_valid_index_name(name))
     {
-        cmd.arg("--index").arg(idx.trim());
+        cmd.arg("--index").arg(idx);
     }
     cmd.args(args);
     cmd.env("NO_COLOR", "1");
@@ -643,7 +782,7 @@ where
     Ok((output, truncated))
 }
 
-async fn read_task_line<R>(reader: &mut R) -> std::io::Result<Option<String>>
+async fn read_task_line<R>(reader: &mut R, skip_lf: &mut bool) -> std::io::Result<Option<String>>
 where
     R: tokio::io::AsyncBufRead + Unpin,
 {
@@ -659,27 +798,81 @@ where
             }
             break;
         }
-        let newline = available.iter().position(|byte| *byte == b'\n');
-        let consumed = newline.map_or(available.len(), |index| index + 1);
+        if bytes.is_empty() && *skip_lf {
+            *skip_lf = false;
+            if available.first() == Some(&b'\n') {
+                reader.consume(1);
+                continue;
+            }
+        }
+        let delimiter = available
+            .iter()
+            .position(|byte| matches!(*byte, b'\r' | b'\n'));
+        let content_len = delimiter.unwrap_or(available.len());
+        let is_cr = delimiter.is_some_and(|index| available[index] == b'\r');
+        let adjacent_lf = is_cr && available.get(content_len + 1) == Some(&b'\n');
+        let consumed = delimiter.map_or(available.len(), |index| {
+            index + if adjacent_lf { 2 } else { 1 }
+        });
         let remaining = MAX_TASK_LOG_LINE_BYTES.saturating_sub(bytes.len());
-        let kept = consumed.min(remaining);
+        let kept = content_len.min(remaining);
         bytes.extend_from_slice(&available[..kept]);
-        truncated |= kept < consumed;
+        truncated |= kept < content_len;
         reader.consume(consumed);
-        if newline.is_some() {
+        if delimiter.is_some() {
+            *skip_lf = is_cr && !adjacent_lf;
             break;
         }
     }
 
-    while matches!(bytes.last(), Some(b'\n' | b'\r')) {
-        bytes.pop();
-    }
     if truncated {
         const MARKER: &[u8] = b" ... [line truncated]";
         bytes.truncate(MAX_TASK_LOG_LINE_BYTES - MARKER.len());
         bytes.extend_from_slice(MARKER);
     }
-    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+    let line = String::from_utf8_lossy(&bytes);
+    Ok(Some(strip_ansi_controls(&line)))
+}
+
+fn strip_ansi_controls(line: &str) -> String {
+    let mut output = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            match chars.next() {
+                Some('[') => {
+                    for code in chars.by_ref() {
+                        if ('@'..='~').contains(&code) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    while let Some(code) = chars.next() {
+                        if code == '\u{7}' {
+                            break;
+                        }
+                        if code == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some('P' | '^' | '_') => {
+                    while let Some(code) = chars.next() {
+                        if code == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) | None => {}
+            }
+        } else if !ch.is_control() || ch == '\t' {
+            output.push(ch);
+        }
+    }
+    output
 }
 
 pub async fn start_streaming_task(
@@ -687,6 +880,11 @@ pub async fn start_streaming_task(
     kind: String,
     args: Vec<String>,
 ) -> Result<u64, String> {
+    let write_guard = state
+        .index_write
+        .clone()
+        .try_lock_owned()
+        .map_err(|_| "Another index write is in progress".to_owned())?;
     let (bin, settings) = {
         let s = state.settings.lock().await.clone();
         let b = resolve_meme_binary(&s).ok_or_else(|| {
@@ -744,6 +942,7 @@ pub async fn start_streaming_task(
     let state_bg = Arc::clone(&state);
 
     tokio::spawn(async move {
+        let _write_guard = write_guard;
         let push_line = |st: Arc<AppState>, k: String, jid: u64, line: String| async move {
             {
                 let mut t = st.task.lock().await;
@@ -765,7 +964,8 @@ pub async fn start_streaming_task(
         let h_out = tokio::spawn(async move {
             if let Some(out) = stdout {
                 let mut lines = BufReader::new(out);
-                while let Ok(Some(line)) = read_task_line(&mut lines).await {
+                let mut skip_lf = false;
+                while let Ok(Some(line)) = read_task_line(&mut lines, &mut skip_lf).await {
                     push_line(Arc::clone(&s1), k1.clone(), job_id, line).await;
                 }
             }
@@ -776,7 +976,8 @@ pub async fn start_streaming_task(
         let h_err = tokio::spawn(async move {
             if let Some(err) = stderr {
                 let mut lines = BufReader::new(err);
-                while let Ok(Some(line)) = read_task_line(&mut lines).await {
+                let mut skip_lf = false;
+                while let Ok(Some(line)) = read_task_line(&mut lines, &mut skip_lf).await {
                     push_line(Arc::clone(&s2), k2.clone(), job_id, line).await;
                 }
             }
@@ -822,21 +1023,37 @@ pub async fn start_streaming_task(
 }
 
 pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
-    let (bin, settings) = {
-        let s = state.settings.lock().await.clone();
-        let b = resolve_meme_binary(&s).ok_or_else(|| "meme binary not found".to_owned())?;
-        (b, s)
-    };
+    let settings = state.settings.lock().await.clone();
     let port = settings.mcp_port;
-    let port_str = port.to_string();
-
     {
         let mut mcp = state.mcp.lock().await;
-        if let Some(child) = mcp.child.as_mut()
-            && child.try_wait().ok().flatten().is_none()
-        {
-            return Ok(mcp.port);
+        if let Some(child) = mcp.child.as_mut() {
+            match child.try_wait() {
+                Ok(None) => {
+                    let running_port = mcp.port;
+                    drop(mcp);
+                    if mcp_health_at(state, running_port).await {
+                        return Ok(running_port);
+                    }
+                    return Err(format!(
+                        "Managed MCP server is running but unhealthy on port {running_port}"
+                    ));
+                }
+                Ok(Some(_)) | Err(_) => mcp.child = None,
+            }
         }
+    }
+
+    if mcp_health_at(state, port).await {
+        return Ok(port);
+    }
+
+    let Some(bin) = resolve_meme_binary(&settings) else {
+        return Err("meme binary not found".to_owned());
+    };
+    {
+        let mut mcp = state.mcp.lock().await;
+        let port_str = port.to_string();
         let mut cmd = build_command(
             &bin,
             &settings,
@@ -852,19 +1069,30 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
         mcp.port = port;
     }
 
-    // Briefly poll /health up to 3s so the caller knows it's ready
-    let health_url = format!("http://127.0.0.1:{port}/health");
-    for _ in 0..15 {
-        if state
-            .http
-            .get(&health_url)
-            .send()
-            .await
-            .is_ok_and(|r| r.status().is_success())
-        {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let exited = {
+            let mut mcp = state.mcp.lock().await;
+            match mcp.child.as_mut().and_then(|child| child.try_wait().ok()) {
+                Some(Some(_)) | None => {
+                    mcp.child = None;
+                    true
+                }
+                Some(None) => false,
+            }
+        };
+        if exited {
+            return Err(format!(
+                "MCP HTTP server exited before becoming healthy on port {port}"
+            ));
+        }
+        if mcp_health_at(state, port).await {
             return Ok(port);
         }
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     let mut mcp = state.mcp.lock().await;
     if let Some(mut child) = mcp.child.take() {
@@ -876,11 +1104,33 @@ pub async fn start_mcp_http(state: &Arc<AppState>) -> Result<u16, String> {
     ))
 }
 
+async fn mcp_health_at(state: &AppState, port: u16) -> bool {
+    let health_url = format!("http://127.0.0.1:{port}/health");
+    tokio::time::timeout(
+        std::time::Duration::from_millis(400),
+        state.http.get(health_url).send(),
+    )
+    .await
+    .is_ok_and(|response| response.is_ok_and(|response| response.status().is_success()))
+}
+
 pub async fn stop_mcp_http(state: &AppState) -> Result<bool, String> {
     let mut mcp = state.mcp.lock().await;
     if let Some(mut child) = mcp.child.take() {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
+        if child
+            .try_wait()
+            .map_err(|e| format!("Failed to inspect MCP server: {e}"))?
+            .is_none()
+        {
+            child
+                .kill()
+                .await
+                .map_err(|e| format!("Failed to stop MCP server: {e}"))?;
+            child
+                .wait()
+                .await
+                .map_err(|e| format!("Failed to wait for MCP server: {e}"))?;
+        }
         return Ok(true);
     }
     Ok(false)
@@ -899,7 +1149,7 @@ fn remove_index_db_files(db_path: &Path) -> Result<Vec<String>, String> {
         if path.is_file() {
             std::fs::remove_file(&path).map_err(|e| {
                 format!(
-                    "Failed to remove index file {} (ensure no other meme process holds it): {e}",
+                    "Failed to remove index file {} (another MemeDesk or external AI/MCP client may still hold the database): {e}",
                     path.display()
                 )
             })?;
@@ -913,18 +1163,29 @@ fn remove_index_db_files(db_path: &Path) -> Result<Vec<String>, String> {
 /// documents and vectors are wiped while preserving registered collection paths
 /// (`.yml`) and downloaded GGUF models (`models/`).
 pub async fn reset_active_index(state: &Arc<AppState>) -> Result<ResetIndexResult, (u16, String)> {
+    let _write_guard = state
+        .index_write
+        .clone()
+        .try_lock_owned()
+        .map_err(|_| (409, "Another index write is in progress".to_owned()))?;
     {
         let t = state.task.lock().await;
         if t.running {
             return Err((
                 409,
-                format!("Task '{}' is running; wait for it to finish before clearing the index", t.kind),
+                format!(
+                    "Task '{}' is running; wait for it to finish before clearing the index",
+                    t.kind
+                ),
             ));
         }
     }
 
     if let Err(e) = stop_mcp_http(state).await {
-        return Err((500, format!("Failed to stop MCP HTTP daemon before reset: {e}")));
+        return Err((
+            500,
+            format!("Failed to stop MCP HTTP daemon before reset: {e}"),
+        ));
     }
 
     let settings = state.settings.lock().await.clone();
@@ -946,28 +1207,44 @@ pub async fn reset_active_index(state: &Arc<AppState>) -> Result<ResetIndexResul
 }
 
 pub async fn check_mcp_health(state: &AppState) -> (bool, u16, Option<u64>) {
-    let (managed_alive, port) = {
+    let (managed_alive, managed_port) = {
         let mut mcp = state.mcp.lock().await;
-        let alive = mcp
-            .child
-            .as_mut()
-            .is_some_and(|c| c.try_wait().ok().flatten().is_none());
-        if !alive {
-            mcp.child = None;
-        }
-        let s = state.settings.lock().await;
-        (alive, s.mcp_port)
+        let alive = match mcp.child.as_mut() {
+            Some(child) => match child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(_)) | Err(_) => {
+                    mcp.child = None;
+                    false
+                }
+            },
+            None => false,
+        };
+        (alive, mcp.port)
     };
-
+    let configured_port = state.settings.lock().await.mcp_port;
+    let port = if managed_alive {
+        managed_port
+    } else {
+        configured_port
+    };
     let url = format!("http://127.0.0.1:{port}/health");
-    if let Ok(resp) = state.http.get(&url).send().await
+    let response = tokio::time::timeout(
+        std::time::Duration::from_millis(500),
+        state.http.get(url).send(),
+    )
+    .await;
+    if let Ok(Ok(resp)) = response
         && resp.status().is_success()
-        && let Ok(val) = resp.json::<serde_json::Value>().await
+        && let Ok(Ok(val)) = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            resp.json::<serde_json::Value>(),
+        )
+        .await
     {
         let uptime = val.get("uptime").and_then(serde_json::Value::as_u64);
         return (true, port, uptime);
     }
-    (managed_alive, port, None)
+    (false, port, None)
 }
 
 // ---------------------------------------------------------------------------
@@ -1300,10 +1577,19 @@ mod tests {
     async fn task_log_lines_are_bounded() {
         let input = vec![b'x'; MAX_TASK_LOG_LINE_BYTES * 2];
         let mut reader = BufReader::new(input.as_slice());
-        let line = read_task_line(&mut reader).await.unwrap().unwrap();
+        let mut skip_lf = false;
+        let line = read_task_line(&mut reader, &mut skip_lf)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(line.len() <= MAX_TASK_LOG_LINE_BYTES);
         assert!(line.ends_with("[line truncated]"));
-        assert!(read_task_line(&mut reader).await.unwrap().is_none());
+        assert!(
+            read_task_line(&mut reader, &mut skip_lf)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -1313,7 +1599,11 @@ mod tests {
             std::process::id()
         ));
         std::fs::write(&bin, b"not an executable").unwrap();
-        let state = AppState::new(None, None);
+        let settings_path = std::env::temp_dir().join(format!(
+            "memedesk-task-settings-{}.json",
+            std::process::id()
+        ));
+        let state = AppState::with_settings_path(settings_path, None, None);
         state.settings.lock().await.custom_meme_bin = Some(bin.to_string_lossy().into_owned());
 
         let result = start_streaming_task(
@@ -1348,7 +1638,14 @@ mod tests {
         let target_yml = dir.join("work.yml");
         let model_file = models.join("embedding.gguf");
 
-        for f in [&target_db, &target_wal, &target_shm, &other_db, &target_yml, &model_file] {
+        for f in [
+            &target_db,
+            &target_wal,
+            &target_shm,
+            &other_db,
+            &target_yml,
+            &model_file,
+        ] {
             std::fs::write(f, b"dummy").unwrap();
         }
 

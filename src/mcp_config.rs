@@ -15,6 +15,7 @@ pub struct ClientTargetInfo {
     pub config_path: String,
     pub exists: bool,
     pub configured: bool,
+    pub current_transport: Option<String>,
     pub snippet_stdio: String,
     pub snippet_http: String,
 }
@@ -109,6 +110,19 @@ pub fn build_client_snippet(
     serde_json::to_string_pretty(&wrapper).unwrap_or_default()
 }
 
+pub fn current_meme_transport(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let val = serde_json::from_str::<Value>(&raw).ok()?;
+    let server = val.get("mcpServers")?.get("meme")?;
+    if server.get("url").and_then(Value::as_str).is_some() {
+        Some("http".to_owned())
+    } else if server.get("command").and_then(Value::as_str).is_some() {
+        Some("stdio".to_owned())
+    } else {
+        None
+    }
+}
+
 pub fn is_meme_configured(path: &Path) -> bool {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return false;
@@ -134,6 +148,7 @@ pub fn list_client_targets(
         .map(|(id, name, path_opt)| {
             let exists = path_opt.as_ref().is_some_and(|p| p.is_file());
             let configured = path_opt.as_ref().is_some_and(|p| is_meme_configured(p));
+            let current_transport = path_opt.as_ref().and_then(|p| current_meme_transport(p));
             ClientTargetInfo {
                 id: id.to_owned(),
                 name: name.to_owned(),
@@ -141,6 +156,7 @@ pub fn list_client_targets(
                     .map_or_else(|| "Unknown".to_owned(), |p| p.display().to_string()),
                 exists,
                 configured,
+                current_transport,
                 snippet_stdio: snippet_stdio.clone(),
                 snippet_http: snippet_http.clone(),
             }
@@ -188,7 +204,9 @@ pub fn write_meme_config_to_file(
 
     let backup_path = if path.is_file() {
         let bak = path.with_extension("json.bak");
-        std::fs::copy(path, &bak).map_err(|e| format!("backup failed: {e}"))?;
+        if !bak.exists() {
+            std::fs::copy(path, &bak).map_err(|e| format!("backup failed: {e}"))?;
+        }
         Some(bak)
     } else {
         if let Some(parent) = path.parent() {
