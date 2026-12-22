@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MemeDesk — 查笔记与代码正文的本地工具，也能让 AI 来翻你的资料</title>
+  <title>MemeDesk — 零模型秒查本地正文，一键变成 AI 知识库</title>
   <style>
     :root {
       --bg: #070b14;
@@ -66,9 +66,9 @@
     </nav>
 
     <section class="hero">
-      <div class="pill" data-zh="笔记与代码本地搜索面板 · 解压双击即用" data-en="Local Notes &amp; Code Search UI · Double-Click to Run">笔记与代码本地搜索面板 · 解压双击即用</div>
-      <h1 data-zh="记得写过却忘了在哪个文件？把笔记和代码放进来，自己秒搜，也能让 AI 来查" data-en="Search Inside Your Local Notes &amp; Code—Yourself or Through Your AI Tool">记得写过却忘了在哪个文件？把笔记和代码放进来，自己秒搜，也能让 AI 来查</h1>
-      <p data-zh="把原本需要敲命令行的开源工具 qntx/meme 做成点鼠标就能用的本地桌面面板：查的是文件正文而不只是文件名，原文件留在原位继续用 Typora 编辑；需要时也能一键接给 Cursor / Claude / Antigravity 查阅。" data-en="A point-and-click local control panel around qntx/meme. Search file contents (not just filenames) while keeping files in place, or connect your AI editor to look up your local notes.">把原本需要敲命令行的开源工具 qntx/meme 做成点鼠标就能用的本地桌面面板：查的是文件正文而不只是文件名，原文件留在原位继续用 Typora 编辑；需要时也能一键接给 Cursor / Claude / Antigravity 查阅。</p>
+      <div class="pill" data-zh="零模型本地搜索面板 · 一键接入 AI (MCP) · 解压双击即用" data-en="Zero-Model Local Search · 1-Click AI MCP · Double-Click to Run">零模型本地搜索面板 · 一键接入 AI (MCP) · 解压双击即用</div>
+      <h1 data-zh="零模型秒查本地文件正文，一键把文件夹变成 AI 的外挂知识库" data-en="Instant Zero-Model Local Search—and a 1-Click Knowledge Base for Your AI">零模型秒查本地文件正文，一键把文件夹变成 AI 的外挂知识库</h1>
+      <p data-zh="把原本需要敲命令行的 qntx/meme 做成点鼠标就能用的本地桌面面板：日常用 BM25 毫秒定位正文与行号；想“按意思找”，一键接给 Cursor / Claude / Antigravity 或兼容客户端，直接借用你最强 AI 的理解能力。原文件留在原位不动。" data-en="A point-and-click local control panel around qntx/meme. Search file contents instantly with zero-model BM25, or connect Cursor, Claude Desktop, Antigravity, or compatible MCP clients to search by meaning—while keeping files untouched in place.">把原本需要敲命令行的 qntx/meme 做成点鼠标就能用的本地桌面面板：日常用 BM25 毫秒定位正文与行号；想“按意思找”，一键接给 Cursor / Claude / Antigravity 或兼容客户端，直接借用你最强 AI 的理解能力。原文件留在原位不动。</p>
       <div class="cta-row">
         <a id="lnk-release" class="btn btn-primary" href="https://github.com/qntx/meme/releases" target="_blank" rel="noopener" data-zh="下载 Windows 便携包 (MemeDesk)" data-en="Download Portable Release">下载 Windows 便携包 (MemeDesk)</a>
         <a class="btn btn-outline" href="#quickstart" data-zh="看最简 4 步怎么用" data-en="4-Step Quickstart">看最简 4 步怎么用</a>
@@ -77,31 +77,31 @@
 
     <section class="grid">
       <article class="card">
-        <h3 data-zh="用法一：自己按正文内容秒搜" data-en="Mode 1: Search Contents Yourself">用法一：自己按正文内容秒搜</h3>
-        <p data-zh="先用默认的「按关键词找」无需任何 AI 模型，毫秒列出匹配文件和原文片段；记不清原话时，再按需下载模型用「按意思找」或「关键词 + 意思结合」。" data-en="Start immediately with keyword search (no AI model needed) to preview matching passages; optionally add semantic search by meaning later.">先用默认的「按关键词找」无需任何 AI 模型，毫秒列出匹配文件和原文片段；记不清原话时，再按需下载模型用「按意思找」或「关键词 + 意思结合」。</p>
+        <h3 data-zh="核心一：零模型 BM25 秒查正文" data-en="Core 1: Zero-Model BM25 Search">核心一：零模型 BM25 秒查正文</h3>
+        <p data-zh="无需下载动辄 GB 级的模型，开箱即可按关键词毫秒定位文件和具体行号，支持页内 Ctrl+F 跳转与源码/渲染切换。" data-en="Zero model downloads needed. Find exact terms, symbols, and error lines in milliseconds with line-accurate preview and Ctrl+F navigation.">无需下载动辄 GB 级的模型，开箱即可按关键词毫秒定位文件和具体行号，支持页内 Ctrl+F 跳转与源码/渲染切换。</p>
       </article>
       <article class="card">
-        <h3 data-zh="用法二：让正在用的 AI 来翻资料" data-en="Mode 2: Let Your AI Look Up Docs">用法二：让正在用的 AI 来翻资料</h3>
-        <p data-zh="不用手动一篇篇复制给 AI。点一下把「查阅通道 (MCP)」写入 Cursor / Claude / Antigravity，让 AI 自己搜资料再总结回答，且不会拿你的文件训练新 AI。" data-en="1-click MCP setup lets Cursor, Claude Desktop, or Antigravity query your local docs directly—MemeDesk finds passages, your AI writes the summary.">不用手动一篇篇复制给 AI。点一下把「查阅通道 (MCP)」写入 Cursor / Claude / Antigravity，让 AI 自己搜资料再总结回答，且不会拿你的文件训练新 AI。</p>
+        <h3 data-zh="核心二：一键接入 AI“按意思找”（推荐）" data-en="Core 2: 1-Click AI Lookup (Recommended)">核心二：一键接入 AI“按意思找”（推荐）</h3>
+        <p data-zh="把查阅通道 (MCP) 一键写入 Cursor / Claude / Antigravity（或复制 JSON 配给接入 DeepSeek API 的 Cherry Studio / Cline 等客户端），让 AI 自动拆词搜本地再总结引用，效果远超本地小模型。" data-en="1-click MCP setup for Cursor, Claude Desktop, and Antigravity (or copy JSON for Cherry Studio / Cline with DeepSeek API). Your AI expands keywords, queries local BM25, and cites files.">把查阅通道 (MCP) 一键写入 Cursor / Claude / Antigravity（或复制 JSON 配给接入 DeepSeek API 的 Cherry Studio / Cline 等客户端），让 AI 自动拆词搜本地再总结引用，效果远超本地小模型。</p>
       </article>
       <article class="card">
-        <h3 data-zh="国内开箱可跑，原文件不动" data-en="Files Stay in Place · Mirror Ready">国内开箱可跑，原文件不动</h3>
-        <p data-zh="文件始终留在你自己的目录里；需要下载语义模型时默认启用 hf-mirror.com 镜像，写配置前自动保留 .json.bak 备份。" data-en="Your files never move. Semantic model pulls default to hf-mirror.com, and client configs always create .json.bak backups first.">文件始终留在你自己的目录里；需要下载语义模型时默认启用 hf-mirror.com 镜像，写配置前自动保留 .json.bak 备份。</p>
+        <h3 data-zh="进阶可选：纯本地离线向量模式" data-en="Optional: Local Offline Vectors">进阶可选：纯本地离线向量模式</h3>
+        <p data-zh="完整保留 qntx/meme 的向量与重排能力，默认折叠在「高级 / 离线模式」中，仅在涉密绝不上云、有独立显卡或万级文档库时按需启用；写配置前自动生成 .json.bak 备份。" data-en="Full qntx/meme vector &amp; rerank support stays tucked inside Advanced / Offline mode for strictly offline, GPU-equipped, or massive vaults. Config writes always create .json.bak backups.">完整保留 qntx/meme 的向量与重排能力，默认折叠在「高级 / 离线模式」中，仅在涉密绝不上云、有独立显卡或万级文档库时按需启用；写配置前自动生成 .json.bak 备份。</p>
       </article>
     </section>
 
     <section id="quickstart" class="section card">
       <h3 data-zh="第一次使用，先走最简单的 4 步" data-en="First-Time 4-Step Flow">第一次使用，先走最简单的 4 步</h3>
-      <pre><code data-zh="1. 解压便携包后双击 meme-desk.exe（自动在浏览器打开本机页面 http://127.0.0.1:8182）
-2. 进入「集合与向量任务」，填入一个笔记或项目文件夹路径，点击「添加并扫描索引」
-3. 回到「本地检索 &amp; 预览」，保持默认「按关键词找 (BM25)」，输入一个明确的词
-4. 点击左侧结果，确认右侧能查看原文。以后按需再启用模型或 MCP。" data-en="1. Extract portable zip and double-click meme-desk.exe (opens http://127.0.0.1:8182)
-2. Go to Collections &amp; Tasks, enter a folder path, and click Add &amp; Index Folder
-3. Return to Search &amp; Preview, keep Keyword Search (BM25), and search a concrete term
-4. Click a hit to preview the full doc. Enable semantic models or MCP anytime later.">1. 解压便携包后双击 meme-desk.exe（自动在浏览器打开本机页面 http://127.0.0.1:8182）
-2. 进入「集合与向量任务」，填入一个笔记或项目文件夹路径，点击「添加并扫描索引」
-3. 回到「本地检索 &amp; 预览」，保持默认「按关键词找 (BM25)」，输入一个明确的词
-4. 点击左侧结果，确认右侧能查看原文。以后按需再启用模型或 MCP。</code></pre>
+      <pre><code data-zh="1. 解压便携包后双击 meme-desk.exe（自动打开本机页面 http://127.0.0.1:8182）
+2. 进入「集合与索引管理」，填入文件夹路径并点击「添加并扫描索引」
+3. 在「本地检索 &amp; 预览」用默认 BM25 秒查正文与行号（无需下载模型）
+4. 进入「一键接入 AI (MCP)」写入客户端配置，即可让 AI “按意思”查找全部资料；纯本地离线向量折叠在高级区按需启用。" data-en="1. Extract portable zip and double-click meme-desk.exe (opens http://127.0.0.1:8182)
+2. Open Collections &amp; Index, enter a folder path, and click Add &amp; Index Folder
+3. Use default zero-model BM25 in Search &amp; Preview for instant line-level hits
+4. Open 1-Click AI (MCP) to connect your AI for semantic lookup; offline vectors remain optional under Advanced.">1. 解压便携包后双击 meme-desk.exe（自动打开本机页面 http://127.0.0.1:8182）
+2. 进入「集合与索引管理」，填入文件夹路径并点击「添加并扫描索引」
+3. 在「本地检索 &amp; 预览」用默认 BM25 秒查正文与行号（无需下载模型）
+4. 进入「一键接入 AI (MCP)」写入客户端配置，即可让 AI “按意思”查找全部资料；纯本地离线向量折叠在高级区按需启用。</code></pre>
     </section>
 
     <section class="notice-card">

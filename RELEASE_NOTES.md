@@ -1,28 +1,23 @@
 # MemeDesk v0.1.0
 
-**MemeDesk** is a single-binary local desktop control panel and 1-click MCP configurator built around the open-source search engine [`qntx/meme`](https://github.com/qntx/meme) (a Rust port of [`tobi/qmd`](https://github.com/tobi/qmd)). It brings local document indexing, code search, and AI editor integration into an intuitive local WebUI—no Python, Node.js, or manual CLI configuration required.
+**MemeDesk** is a single-binary local desktop control panel and 1-click MCP configurator built around the open-source search engine [`qntx/meme`](https://github.com/qntx/meme) (a Rust port of [`tobi/qmd`](https://github.com/tobi/qmd)). It delivers **zero-model local keyword search** out of the box and turns any local notes or code folder into a **1-click AI knowledge base via MCP**—no Python, Node.js, or manual CLI setup required.
 
 ---
 
 ## Key Capabilities
 
-### Four Local Search Modes
-- **BM25 Keyword Search (Zero-Model)**: Works out of the box with no GGUF model downloads required for instant lookup of exact terms, symbols, and error messages.
-- **Vector Semantic Search (`vsearch`)**: Pure vector similarity search for natural-language queries once local embeddings are generated.
-- **Fast Hybrid & Deep Hybrid Search**: Combines multi-line lexical queries (`lex:`) and vector similarity (`vec:`) via RRF fusion, with optional fast mode (`--no-rerank`) or deeper candidate reranking, plus bilingual/Chinese intent handling.
+### Zero-Model Primary Path: BM25 Search + 1-Click AI (MCP)
+- **BM25 Full-Text Search (Default)**: Instant lookup of exact terms, symbols, and error messages with zero GGUF model downloads required.
+- **AI-Powered Semantic Lookup via MCP (Recommended)**: Automatically detects **Cursor**, **Claude Desktop**, and **Antigravity** (`~/.gemini/config/mcp_config.json`), creates atomic `.json.bak` backups before merging `meme` (`stdio` or persistent `HTTP`), forwards custom `--index` names, provides copyable JSON snippets (compatible with DeepSeek API setups inside MCP clients such as Cherry Studio, Cursor, or Cline), and includes ready-to-copy sample prompts.
+- **Line-Accurate Document Viewer & In-File Navigation**: Displays full files with preserved line numbers, clickable match highlights, internal scrolling, and Ctrl+F-style `1 / N` **Prev / Next** navigation (`Ctrl+F` / `F3`) across Raw Source and Rendered Markdown views, plus one-click URI copying.
 
-### Line-Accurate Document Viewer & In-File Navigation
-- Displays full source files with preserved line numbers, clickable match highlights, and automatic internal scrolling without shifting the outer viewport.
-- Built-in Ctrl+F-style in-document match navigator (`1 / N`, **Prev / Next**, `Ctrl+F` / `F3`) works across both **Raw Source** and **Rendered Markdown** views, alongside one-click URI copying.
+### Visual Collection & Index Lifecycle Management
+- Index local Markdown or multi-language source folders (`**/*.{md,rs,ts,py}` glob masks) while keeping original files completely untouched in place.
+- Monitor core index stats (`Files`, `Index Size`, `Collections`) and active database paths, run incremental scans (`update`) and cache compaction (`cleanup`) with live SSE logs, and safely clear active index databases (`.sqlite*`) while preserving registered collection configs (`.yml`) and cached GGUF models.
 
-### Visual Collection, Vector & Index Lifecycle Management
-- Index any local Markdown or multi-language source folder (`**/*.{md,rs,ts,py}` glob masks) while keeping original files completely untouched in place.
-- Stream live task logs (SSE) for incremental scanning (`update`), model downloads (`pull`), vector embedding (`embed`), and cache compaction (`cleanup`).
-- Inspect active index database & model cache locations directly in the UI, and safely clear active index data (`.sqlite*`) while preserving registered collection paths (`.yml`) and downloaded GGUF models.
-
-### 1-Click MCP Integration & Mirror Diagnostics
-- Automatically detects **Cursor**, **Claude Desktop**, and **Antigravity** (`~/.gemini/config/mcp_config.json`) config files, writes atomic `.json.bak` backups before merging `meme` (`stdio` or persistent `HTTP`), and forwards custom `--index` names.
-- Pre-configures `HF_ENDPOINT=https://hf-mirror.com`, provides a one-click `MEME_FORCE_CPU=1` toggle, and includes `meme doctor` system diagnostics.
+### Advanced / Offline Mode (Full `qntx/meme` Power Preserved)
+- Local semantic modes (`vsearch`, `query_fast`, `query`), model pulls (`pull`), and vector embedding (`embed`) remain fully available inside collapsible **Advanced / Offline** sections across Search, Collections, and Environment settings—paired with clear hardware and CPU-latency guidance (`~2 GB` models; CPU reranking of ~22 chunks takes ~100s, so local vectors are recommended mainly for strictly offline docs, GPU acceleration, or very large vaults).
+- Includes `HF_ENDPOINT=https://hf-mirror.com` (enabled by default), `MEME_FORCE_CPU=1`, and `meme doctor` diagnostics with plain-language CPU-only guidance.
 
 ---
 
@@ -32,10 +27,10 @@
    Package contents:
    - `meme-desk.exe` — Single-binary local WebUI server (embedded UI assets)
    - `bin/meme.exe` — Bundled `qntx/meme` core search engine (`v1.0.0`)
-   - `README.md` — Detailed user guide (with screenshots)
+   - `README.md` — Detailed user guide
    - `LICENSE-meme-MIT.txt`, `LICENSE-meme-APACHE.txt`, `LICENSE-meme-UPSTREAM.txt` — Full open-source license texts
 2. Double-click **`meme-desk.exe`**. Your default browser will open `http://127.0.0.1:8182`.
-3. Open **Collections & Tasks**, add a local notes or code folder, then return to **Search & Preview** to search immediately.
+3. Add a local folder under **Collections & Index**, verify instant **BM25** lookup in **Search & Preview**, then open **1-Click AI (MCP)** to connect your AI tool for natural-language semantic search.
 
 ### Integrity Verification (SHA-256)
 
@@ -47,7 +42,7 @@ Get-FileHash .\MemeDesk-win64-portable.zip -Algorithm SHA256
 
 Expected SHA-256 for `MemeDesk-win64-portable.zip`:
 ```text
-744CC648FC019D64FE5B199DFA9BF291F9911E3FEA710BC47FB383C18A58AB3B
+77874E4EDC0BCAEBADC39127D94941D2376DB8DCACEC14A76CE2A6D99CECBCE9
 ```
 
 ---
@@ -56,7 +51,7 @@ Expected SHA-256 for `MemeDesk-win64-portable.zip`:
 
 - **Windows SmartScreen**: As an unsigned open-source binary, running `meme-desk.exe` for the first time may show a Windows Defender SmartScreen prompt. After verifying the SHA-256 hash above, click **More info** -> **Run anyway**.
 - **Supported File Types**: Defaults to `.md` files; source repositories require a glob filter mask (such as `**/*.{md,rs,ts,py}`). Word (`.docx`), PDF, images, and scans are not directly parsed yet.
-- **Privacy & Network Boundaries**: Indexing and local search run exclusively on `127.0.0.1` with zero telemetry or background uploads, and original files are never modified. Network access occurs only when downloading the engine or GGUF models; when connected to cloud AI tools via MCP, retrieved excerpts read by the AI are sent with your chat prompt to that AI provider.
+- **Privacy & Network Boundaries**: BM25 indexing and search run exclusively on `127.0.0.1` with zero telemetry or background uploads, and original files are never modified. Cloud AI tools connected via MCP receive retrieved excerpts with your chat prompt; keep sensitive files on local BM25 or optional offline vectors.
 
 ---
 

@@ -1,41 +1,50 @@
 (() => {
   const I18N = {
     zh: {
-      brand_sub: "本地笔记与代码搜索面板 · 可接入 AI MCP",
+      brand_sub: "零模型秒查本地文件正文 · 一键接入 AI 查资料",
       engine_label: "引擎",
       engine_missing_title: "未检测到 meme.exe 核心引擎",
       engine_missing_desc: "可将 meme.exe 置于同级 bin/ 目录，或在下方一键从 GitHub Release 下载（支持国内加速前缀）。",
       btn_download_engine: "一键下载 meme 引擎",
       onboarding_badge: "第一次使用",
-      onboarding_title: "最简 4 步体验基础搜索能力",
+      onboarding_title: "先用零模型秒查正文，再一键接入 AI “按意思找”（原文件不动）",
       btn_refresh: "刷新状态",
+      badge_recommended: "推荐",
       ms1_title: "添加资料文件夹",
-      ms1_desc: "给资料起昵称并在原地建立索引",
+      ms1_desc: "给笔记/代码起个名，原地建索引",
       ms2_title: "按关键词先搜一次",
-      ms2_desc: "无需下载模型，直接搜索正文里的明确词语",
-      ms3_title: "接入 AI 帮查（可选）",
-      ms3_desc: "让 Cursor / Claude / Antigravity 来翻资料",
-      ms4_title: "按意思找（可选进阶）",
-      ms4_desc: "想模糊描述搜索内容时，再拉取模型建向量",
+      ms2_desc: "零模型秒查正文，支持行号高亮",
+      ms3_title: "一键接入 AI 查资料",
+      ms3_desc: "接通 Cursor / Claude / Antigravity 或兼容客户端，用更聪明的 AI“按意思找”",
+      ms4_title: "纯本地向量（离线进阶）",
+      ms4_desc: "仅绝不上云或有独显时按需启用",
       tab_search: "本地检索 & 预览",
-      tab_collections: "集合与向量任务",
-      tab_mcp: "一键接入 MCP",
-      tab_doctor: "模型镜像 & 体检",
-      search_placeholder: "搜索正文中的关键词（函数名、报错原文等）",
-      mode_bm25: "按关键词查找 · 极速搜索(BM25 · 无需拉取模型)",
-      mode_fast_hybrid: "关键词+意思 · 快速混合 (需向量，速度快、命中较低)",
-      mode_hybrid: "关键词+意思结合 · 混合精排 (需模型，命中较高、速度慢)",
-      mode_vec: "按意思找 · 纯语义向量 (需先拉取模型并建立向量)",
+      tab_collections: "集合与索引管理",
+      tab_mcp: "一键接入 AI (MCP)",
+      tab_doctor: "环境与体检",
+      search_placeholder: "搜文件正文里的关键词（如 UTM、函数名、报错原文）...",
+      mode_bm25: "BM25 极速关键词（零模型，推荐日常使用）",
+      mode_fast_hybrid: "关键词+意思 · 快速混合 (跳过深度重排)",
+      mode_hybrid: "关键词+意思 · 混合精排 (纯 CPU 下可能极慢)",
+      mode_vec: "纯语义向量 (vsearch · 需先下载模型并建向量)",
       all_collections: "全部集合",
       btn_search: "检索",
-      searching_deep: "正在对更多候选片段进行本地精排，可能需要一些时间…",
+      searching_deep: "正在对更多候选片段进行本地精排，纯 CPU 下可能需要约 1–2 分钟…",
       searching_fast: "正在检索…",
-      search_hint_line: "提示：按关键词找无需下载模型；「按意思找」和「混合精排」需先在「集合与向量任务」拉取模型并生成向量。",
+      search_hint_line: "BM25 极速全文检索 · 无需下载模型，秒级定位正文与行号",
+      btn_semantic_via_ai: "想“按意思找”？一键接入 AI →",
+      btn_offline_search_toggle: "高级：本地离线语义模式",
+      lbl_offline_mode: "本地检索模式",
+      hw_notice_title: "真实硬件与耗时提醒",
+      hw_notice_desc: "纯本地语义模式需额外下载约 2 GB 模型；默认轻量模型对中文短句区分度有限，且在无独显 / 纯 CPU 下执行混合精排（Qwen3-Reranker-0.6B）重排约 22 个候选块实测耗时约 100 秒。仅建议在「涉密绝不上云 / 具备独立显卡（CUDA、Vulkan、Metal）/ 万级以上文档库」时启用；一般场景优先接入 AI 调用 BM25，准确率更高且秒级响应。",
+      offline_vec_missing: "当前索引尚未生成向量（0 条）。如需体验纯本地语义模式，请先准备模型与向量。",
+      btn_goto_offline_vectors: "前往准备模型与向量 →",
       results_heading: "命中结果",
-      search_empty_hint: "输入正文关键词即可开搜。首次使用请先到「集合与向量任务」添加一个本地文件夹。",
+      search_empty_hint: "输入正文关键词即可开搜。首次使用请先到「集合与索引管理」添加一个本地文件夹。",
       preview_heading: "文档全文预览",
       btn_raw: "源码 / 渲染",
       btn_copy_uri: "复制 URI",
+      btn_copy: "复制",
       find_in_doc_placeholder: "页内定位词 (Ctrl+F)...",
       btn_match_prev: "↑ 上一条",
       btn_match_next: "↓ 下一条",
@@ -47,33 +56,46 @@
       lbl_col_mask: "文件过滤 Mask（留空仅扫 .md，代码需填写）",
       btn_add_col: "添加并扫描索引",
       col_list_heading: "已索引集合",
-      tasks_heading: "目录更新与向量任务",
-      tasks_hint: "资料新增或修改后点「增量扫描」更新目录；使用「按意思找」时，再点「拉取模型」和「生成向量」。",
+      tasks_heading: "索引维护",
+      tasks_hint: "资料新增或修改后点击「增量扫描」同步目录即可立即检索或供 AI 调用，无需下载任何模型。",
       stat_files: "文件数",
       stat_vecs: "已嵌入向量",
       stat_pending: "待向量化",
       stat_size: "索引体积",
-      lbl_index_db_path: "索引与向量库",
+      stat_cols: "已配置集合",
+      lbl_index_db_path: "索引数据库路径",
       lbl_models_dir_path: "模型缓存目录",
-      storage_isolation_note: "不同文件夹的向量互不影响生成数值，但同一索引下默认检索会共用排序池；如需完全隔离可切换「Meme Index 名称」。",
+      storage_isolation_note: "不同文件夹默认共用同一索引排序池；如需完全隔离可在「环境与体检」切换「Meme Index 名称」。",
+      offline_vec_summary: "高级 / 离线模式：本地语义模型与向量（可选）",
       btn_task_update: "增量扫描 (update)",
       btn_task_pull: "拉取模型 (pull)",
       btn_task_embed: "生成向量 (embed)",
       btn_task_cleanup: "清理缓存 (cleanup)",
       btn_reset_index: "清除索引数据",
       log_heading: "实时任务日志 (SSE)",
-      mcp_daemon_heading: "本地常驻 MCP 通道（让 AI 随时查阅资料）",
-      mcp_daemon_desc: "MCP 可以理解成“让 AI 工具调用这套查资料工具的连接方式”。分工上 MemeDesk 负责翻找本地文件，AI 负责理解与总结回答，并不会拿资料去训练新 AI。",
+      mcp_hero_badge: "推荐“按意思找”主力方案",
+      mcp_hero_sub: "零模型下载 · 毫秒级 BM25 · 中文理解取决于你接入的 AI",
+      mcp_daemon_heading: "接入你的 AI，直接“按意思”查找全部本地资料",
+      mcp_daemon_desc: "MCP 可以理解成让 AI 调用本地查资料工具的连接通道。MemeDesk 负责原地检索，你的 AI 负责理解问题、总结并注明出处，不会拿你的文件训练新模型。",
+      mcp_flow_1: "① 你用自然语言提问",
+      mcp_flow_2: "② AI 自动拆解关键词调用本地 BM25",
+      mcp_flow_3: "③ AI 读取原文片段并注明出处",
+      mcp_privacy_line: "隐私提醒：通过 MCP 连接云端 AI 后，AI 读取的相关片段会随对话发送给该服务商；高度涉密文件请仅在本机使用 BM25 或离线向量。",
+      mcp_deepseek_note: "使用 DeepSeek 等模型？网页版暂不支持直连本地 MCP；只需在支持 MCP 的客户端（如 Cherry Studio、Cursor、Cline 等）中配置 DeepSeek API，并复制下方任意卡片中的 JSON 配置片段填入即可。",
+      prompt_examples_title: "接入后试试这样问（点击复制）：",
+      prompt_example_1: "请使用 meme 工具检索我索引库里的相关资料，总结核心结论并注明参考的文件路径。",
+      prompt_example_2: "帮我找找之前写过的关于「<填入关键词或主题>」的内容，列出原文关键段落和出处。",
       btn_mcp_start: "启动 HTTP MCP",
       btn_mcp_stop: "停止",
       mcp_clients_heading: "一键写入 AI 软件配置",
-      mcp_clients_desc: "自动检测 Cursor、Claude Desktop、Antigravity 配置文件，写入前先创建 .bak 备份；写入后请到对应 AI 软件中确认工具已启用。注意：若连接云端 AI，AI 查到的片段会随对话发送给该服务商。",
+      mcp_clients_desc: "自动检测 Cursor、Claude Desktop、Antigravity 配置文件，写入前先创建 .bak 备份；写入后请到对应 AI 软件中确认工具已启用。其他支持 MCP 的客户端可直接点击卡片上的「复制 JSON」。",
       btn_install_skill: "安装 Meme Agent Skill",
-      settings_heading: "引擎环境与模型加速设置",
+      settings_heading: "基础服务设置",
+      offline_env_summary: "高级 / 离线模型环境设置（仅使用本地向量时需要）",
       set_mirror_title: "默认启用 HuggingFace 国内镜像 (hf-mirror.com)",
       set_mirror_desc: "所有 pull / embed / MCP 子进程自动注入 HF_ENDPOINT=https://hf-mirror.com",
       set_cpu_title: "强制 CPU 推理 (MEME_FORCE_CPU=1)",
-      set_cpu_desc: "若本机无独立显卡或 CUDA 驱动报错，勾选此项可稳定运行向量与重排",
+      set_cpu_desc: "若本机无独立显卡或 CUDA 驱动报错，勾选此项可稳定运行向量与重排（纯 CPU 速度较慢）",
       set_mcp_port: "MCP HTTP 端口",
       set_index_name: "Meme Index 名称",
       set_custom_bin: "自定义 meme.exe 路径（可选）",
@@ -81,44 +103,53 @@
       doctor_heading: "系统体检 (meme doctor)",
       btn_run_doctor: "运行体检",
       doctor_empty: "点击「运行体检」检查本地索引、SQLite、模型缓存、AST 解析器及硬件环境。",
-      privacy_footer: "使用边界与本地隐私说明：目录整理与检索均在本机完成（127.0.0.1，不含遥测或上传），原文件留在原位置不作改动；默认读取 .md 笔记，代码需设后缀规则，暂不支持 Word/PDF/图片。仅下载引擎与拉取模型时联网；若通过 MCP 连接云端 AI，AI 查到的资料片段会随对话发送至该服务商，涉密文件请仅在本机自查。"
+      privacy_footer: "使用边界与本地隐私说明：BM25 目录整理与检索均在本机完成（127.0.0.1，不含遥测或上传），原文件留在原位置不作改动；默认读取 .md 笔记，代码需设后缀规则，暂不支持 Word/PDF/图片。接入云端 AI（MCP）后，AI 读取到的相关片段会随对话发送至对应服务商；涉密文件请仅在本机使用 BM25 或可选离线向量。"
     },
     en: {
-      brand_sub: "Local Notes & Code Search Panel · Optional 1-Click AI MCP",
+      brand_sub: "Zero-Model Local Search · 1-Click AI Knowledge Base via MCP",
       engine_label: "Engine",
       engine_missing_title: "meme.exe core engine not found",
       engine_missing_desc: "Place meme.exe inside bin/ next to this binary, or click below to download from GitHub Releases.",
       btn_download_engine: "Download meme Engine",
       onboarding_badge: "First Time",
-      onboarding_title: "Simplest 4-step flow (searches file contents while files stay in place)",
+      onboarding_title: "Instant zero-model keyword search, then 1-click AI lookup (files stay in place)",
       btn_refresh: "Refresh",
+      badge_recommended: "Recommended",
       ms1_title: "Add Notes / Code Folder",
       ms1_desc: "Name a collection and index contents in place",
       ms2_title: "Keyword Search First",
-      ms2_desc: "Zero models needed for exact keyword lookup",
-      ms3_title: "Connect AI Tool (Optional)",
-      ms3_desc: "Let Cursor / Claude / Antigravity look up docs",
-      ms4_title: "Search by Meaning (Optional)",
-      ms4_desc: "Pull models later for semantic vector search",
+      ms2_desc: "Zero models needed; line-accurate highlights",
+      ms3_title: "Connect Your AI (MCP)",
+      ms3_desc: "Let Cursor / Claude / Antigravity or compatible clients search by meaning",
+      ms4_title: "Local Vectors (Offline)",
+      ms4_desc: "Optional—for strict offline or GPU setups only",
       tab_search: "Search & Preview",
-      tab_collections: "Collections & Tasks",
-      tab_mcp: "1-Click MCP Center",
-      tab_doctor: "Mirrors & Doctor",
+      tab_collections: "Collections & Index",
+      tab_mcp: "1-Click AI (MCP)",
+      tab_doctor: "Env & Doctor",
       search_placeholder: "Search inside files (e.g. UTM, function names, error text)...",
-      mode_bm25: "By Keyword · Fast Search (BM25 · No Model)",
-      mode_fast_hybrid: "Keyword + Meaning · Fast Hybrid (Vectors, no deep rerank)",
-      mode_hybrid: "Keyword + Meaning · Deep Hybrid (Models; reranking may take longer)",
-      mode_vec: "By Meaning · Vector Similarity (Requires embedded vectors)",
+      mode_bm25: "BM25 Fast Keyword (Zero-model, recommended daily)",
+      mode_fast_hybrid: "Keyword + Meaning · Fast Hybrid (No deep rerank)",
+      mode_hybrid: "Keyword + Meaning · Deep Hybrid (Slow on CPU)",
+      mode_vec: "Vector Only (vsearch · Requires local embeddings)",
       all_collections: "All Collections",
       btn_search: "Search",
-      searching_deep: "Reranking local candidate passages; this may take a while…",
+      searching_deep: "Reranking local candidate passages; CPU mode may take 1–2 minutes…",
       searching_fast: "Searching…",
-      search_hint_line: "Tip: Keyword search works without models. Semantic & Hybrid search require running Pull Models + Embed Vectors first.",
+      search_hint_line: "BM25 fast full-text search · Zero models required, instant line-level hits",
+      btn_semantic_via_ai: "Search by meaning? Connect AI →",
+      btn_offline_search_toggle: "Advanced: Offline Semantic Mode",
+      lbl_offline_mode: "Local search mode",
+      hw_notice_title: "Hardware & Latency Notice",
+      hw_notice_desc: "Local semantic modes require ~2 GB of GGUF models; small embedding models have modest Chinese precision, and Qwen3-Reranker-0.6B took ~100s on CPU for ~22 chunks. Enable only for strictly offline/confidential docs, discrete GPUs (CUDA/Vulkan/Metal), or 10k+ file vaults. Otherwise, connect your AI via MCP to query BM25 in milliseconds.",
+      offline_vec_missing: "No vectors embedded yet (0). Prepare models and vectors before using local semantic modes.",
+      btn_goto_offline_vectors: "Set up models & vectors →",
       results_heading: "Search Hits",
-      search_empty_hint: "Enter a query to search file contents. Add a local folder in Collections & Tasks first.",
+      search_empty_hint: "Enter a keyword to search file contents. Add a local folder in Collections & Index first.",
       preview_heading: "Document Viewer",
       btn_raw: "Raw / Rendered",
       btn_copy_uri: "Copy URI",
+      btn_copy: "Copy",
       find_in_doc_placeholder: "Find in file (Ctrl+F)...",
       btn_match_prev: "↑ Prev",
       btn_match_next: "↓ Next",
@@ -130,33 +161,46 @@
       lbl_col_mask: "File Glob Mask (blank = .md only; required for code)",
       btn_add_col: "Add & Index Folder",
       col_list_heading: "Indexed Collections",
-      tasks_heading: "Index Update & Vector Tasks",
-      tasks_hint: "Run Scan (update) after adding or editing files. Run Pull Models + Embed Vectors only when you need semantic search.",
+      tasks_heading: "Index Maintenance",
+      tasks_hint: "Run Scan (update) after adding or editing files so keyword search and AI MCP stay up to date—zero models needed.",
       stat_files: "Files",
       stat_vecs: "Embedded",
       stat_pending: "Pending",
       stat_size: "Index Size",
-      lbl_index_db_path: "Index & Vectors DB",
+      stat_cols: "Collections",
+      lbl_index_db_path: "Index Database Path",
       lbl_models_dir_path: "Models Cache Dir",
-      storage_isolation_note: "Folder embeddings never alter each other, though collections in the same index share default ranking; use a separate Meme Index name for full isolation.",
+      storage_isolation_note: "Collections in the same index share default ranking; switch Meme Index Name in Env & Doctor for full isolation.",
+      offline_vec_summary: "Advanced / Offline: Local Semantic Models & Vectors (Optional)",
       btn_task_update: "Scan (update)",
       btn_task_pull: "Pull Models (pull)",
       btn_task_embed: "Embed Vectors (embed)",
       btn_task_cleanup: "Cleanup Cache",
       btn_reset_index: "Clear Index Data",
       log_heading: "Live Task Stream (SSE)",
-      mcp_daemon_heading: "Local MCP Connection (Let Your AI Query Docs)",
-      mcp_daemon_desc: "MCP lets AI tools call MemeDesk to search your local files. MemeDesk finds passages while your AI summarizes—adding folders does NOT train a new AI.",
+      mcp_hero_badge: "Recommended semantic search path",
+      mcp_hero_sub: "Zero model downloads · Millisecond BM25 · Understanding powered by your AI",
+      mcp_daemon_heading: "Connect Your AI to Search Local Docs by Meaning",
+      mcp_daemon_desc: "MCP lets AI tools call MemeDesk directly. MemeDesk indexes and locates passages in place while your AI understands, summarizes, and cites paths—never training a new model.",
+      mcp_flow_1: "① Ask in natural language",
+      mcp_flow_2: "② AI expands keywords & queries local BM25",
+      mcp_flow_3: "③ AI reads matching excerpts with file citations",
+      mcp_privacy_line: "Privacy: When connected to a cloud AI, retrieved excerpts are sent with your chat to that provider. Keep sensitive files on local BM25 or offline vectors.",
+      mcp_deepseek_note: "Using DeepSeek? The web chat cannot connect to local MCP directly; configure DeepSeek API in an MCP-capable client (such as Cherry Studio, Cursor, or Cline) and paste the JSON snippet from any card below.",
+      prompt_examples_title: "Try asking after connecting (click to copy):",
+      prompt_example_1: "Use the meme tool to search my indexed local notes, summarize the key takeaways, and cite the source file paths.",
+      prompt_example_2: "Find anything I previously wrote about \"<topic or keyword>\" and list the key excerpts with file paths.",
       btn_mcp_start: "Start HTTP MCP",
       btn_mcp_stop: "Stop",
       mcp_clients_heading: "1-Click Client MCP Configuration",
-      mcp_clients_desc: "Detects Cursor, Claude Desktop, and Antigravity configs with automatic .bak backups. Confirm the tool is enabled in your AI app. Note: cloud AI models receive retrieved snippets in your chat.",
+      mcp_clients_desc: "Detects Cursor, Claude Desktop, and Antigravity configs with automatic .bak backups. Confirm the tool is enabled in your AI app. For other MCP clients, click Copy JSON on any card.",
       btn_install_skill: "Install Meme Agent Skill",
-      settings_heading: "Engine Environment & Mirror Settings",
+      settings_heading: "Basic Service Settings",
+      offline_env_summary: "Advanced / Offline Model Settings (Only for local vectors)",
       set_mirror_title: "Enable hf-mirror.com by default",
       set_mirror_desc: "Injects HF_ENDPOINT=https://hf-mirror.com into pull, embed, and MCP subprocesses",
       set_cpu_title: "Force CPU Inference (MEME_FORCE_CPU=1)",
-      set_cpu_desc: "Recommended if no discrete GPU is available or CUDA/Vulkan throws driver errors",
+      set_cpu_desc: "Recommended if no discrete GPU is available or CUDA/Vulkan throws driver errors (slow on CPU)",
       set_mcp_port: "MCP HTTP Port",
       set_index_name: "Meme Index Name",
       set_custom_bin: "Custom meme binary path (optional)",
@@ -164,7 +208,7 @@
       doctor_heading: "System Diagnostics (meme doctor)",
       btn_run_doctor: "Run Doctor",
       doctor_empty: "Click Run Doctor to check index DB, SQLite, GGUF cache, AST support, and device acceleration.",
-      privacy_footer: "Scope & Privacy: Indexing and search stay local (127.0.0.1, zero telemetry) and files never move. Defaults to .md notes (code requires glob mask; no Word/PDF/images). Internet is used only to fetch the engine/models, or when a connected cloud AI receives retrieved snippets in chat."
+      privacy_footer: "Scope & Privacy: BM25 indexing and search stay local (127.0.0.1, zero telemetry) and files never move. Defaults to .md notes (code requires glob mask; no Word/PDF/images). Cloud AI MCP sends retrieved snippets in chat to your AI provider; keep sensitive docs on local BM25 or optional offline vectors."
     }
   };
 
@@ -212,6 +256,44 @@
     return data;
   }
 
+  function switchTab(name, opts = {}) {
+    $$(".tab").forEach((t) => t.classList.toggle("active", t.getAttribute("data-tab") === name));
+    $$(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${name}`));
+    if (name === "mcp") loadMcpConfigs();
+    if (opts.openOfflineVectors) {
+      const det = $("#offline-vector-details");
+      if (det) {
+        det.open = true;
+        det.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }
+  }
+
+  function updateOfflineSearchBadge() {
+    const badge = $("#active-offline-badge");
+    const mode = $("#search-mode")?.value || "search";
+    if (!badge) return;
+    if (mode === "search") {
+      badge.classList.add("hidden");
+      return;
+    }
+    const labels = {
+      vsearch: state.lang === "zh" ? "当前：纯语义向量" : "Active: Vector",
+      query_fast: state.lang === "zh" ? "当前：快速混合" : "Active: Fast Hybrid",
+      query: state.lang === "zh" ? "当前：混合精排" : "Active: Deep Hybrid"
+    };
+    badge.textContent = labels[mode] || mode;
+    badge.classList.remove("hidden");
+  }
+
+  function updateOfflineVecWarning() {
+    const warn = $("#offline-vec-warning");
+    const drawerOpen = !$("#offline-search-drawer")?.classList.contains("hidden");
+    const vecs = Number(state.lastData?.status?.vectors_embedded || 0);
+    if (!warn) return;
+    warn.classList.toggle("hidden", !(drawerOpen && vecs === 0));
+  }
+
   function applyLang(lang) {
     state.lang = lang === "en" ? "en" : "zh";
     const dict = I18N[state.lang];
@@ -224,6 +306,17 @@
       if (dict[k]) el.setAttribute("placeholder", dict[k]);
     });
     $("#btn-lang").textContent = state.lang === "zh" ? "Switch to EN" : "切换中文";
+    updateOfflineSearchBadge();
+    if (state.lastData) {
+      const vecs = Number(state.lastData.status?.vectors_embedded || 0);
+      const badge = $("#offline-vec-badge");
+      if (badge) {
+        badge.textContent = vecs > 0
+          ? (state.lang === "zh" ? `已就绪 · ${vecs} 向量` : `Ready · ${vecs} vectors`)
+          : (state.lang === "zh" ? "未启用 · 无需下载" : "Optional · No download");
+        badge.classList.toggle("badge-accent", vecs > 0);
+      }
+    }
   }
 
   function escapeHtml(s) {
@@ -581,12 +674,22 @@
 
     // Status stats & storage paths
     const st = data.status || {};
+    const vecs = Number(st.vectors_embedded || 0);
     $("#st-files").textContent = st.total_files || "0";
     $("#st-vecs").textContent = st.vectors_embedded || "0";
     $("#st-pending").textContent = st.pending_vectors || "0";
     $("#st-size").textContent = st.size || "-";
+    $("#st-cols-count").textContent = String(cols.length);
     $("#col-stats-badge").textContent = `${cols.length} collections`;
     $("#status-summary").textContent = st.updated_ago ? `updated ${st.updated_ago}` : "";
+    const vecBadge = $("#offline-vec-badge");
+    if (vecBadge) {
+      vecBadge.textContent = vecs > 0
+        ? (state.lang === "zh" ? `已就绪 · ${vecs} 向量` : `Ready · ${vecs} vectors`)
+        : (state.lang === "zh" ? "未启用 · 无需下载" : "Optional · No download");
+      vecBadge.classList.toggle("badge-accent", vecs > 0);
+    }
+    updateOfflineVecWarning();
     if (data.storage) {
       $("#lbl-db-path").textContent = data.storage.db_path || "-";
       $("#lbl-models-dir").textContent = data.storage.models_dir || "-";
@@ -629,10 +732,27 @@
             <button class="btn btn-secondary btn-sm btn-apply-mcp" data-id="${escapeHtml(t.id)}" data-tx="http" type="button">
               ${state.lang === "zh" ? "写入 HTTP 常驻" : "Apply HTTP"}
             </button>
+            <button class="btn btn-ghost btn-sm btn-copy-snippet" data-id="${escapeHtml(t.id)}" type="button">
+              ${state.lang === "zh" ? "复制 JSON" : "Copy JSON"}
+            </button>
           </div>
           <pre class="snippet-pre">${escapeHtml(t.snippet_stdio)}</pre>
         </div>
       `).join("");
+
+      $$(".btn-copy-snippet").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-id");
+          const target = (data.targets || []).find((x) => x.id === id);
+          if (!target) return;
+          try {
+            await navigator.clipboard.writeText(target.snippet_stdio);
+            showToast(state.lang === "zh" ? "已复制 MCP stdio JSON 配置" : "Copied MCP stdio JSON snippet");
+          } catch {
+            showToast(state.lang === "zh" ? "请手动复制下方 JSON 片段" : "Please copy the JSON snippet below", true);
+          }
+        });
+      });
 
       $$(".btn-apply-mcp").forEach((btn) => {
         btn.addEventListener("click", async () => {
@@ -691,13 +811,55 @@
   }
 
   function wireEvents() {
-    // Tabs
+    // Tabs & onboarding shortcuts
     $$(".tab").forEach((tab) => {
-      tab.addEventListener("click", () => {
-        const name = tab.getAttribute("data-tab");
-        $$(".tab").forEach((t) => t.classList.toggle("active", t === tab));
-        $$(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `panel-${name}`));
-        if (name === "mcp") loadMcpConfigs();
+      tab.addEventListener("click", () => switchTab(tab.getAttribute("data-tab")));
+    });
+
+    $$(".milestone[data-goto]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const dest = card.getAttribute("data-goto");
+        if (dest === "collections-offline") {
+          switchTab("collections", { openOfflineVectors: true });
+        } else {
+          switchTab(dest);
+        }
+      });
+    });
+
+    $("#btn-goto-mcp-cta").addEventListener("click", () => switchTab("mcp"));
+    $("#btn-goto-offline-vectors").addEventListener("click", () => {
+      switchTab("collections", { openOfflineVectors: true });
+    });
+
+    $("#btn-toggle-offline-search").addEventListener("click", () => {
+      const drawer = $("#offline-search-drawer");
+      const btn = $("#btn-toggle-offline-search");
+      const caret = $("#offline-toggle-caret");
+      const isOpening = drawer.classList.contains("hidden");
+      drawer.classList.toggle("hidden", !isOpening);
+      btn.setAttribute("aria-expanded", String(isOpening));
+      caret.textContent = isOpening ? "▾" : "▸";
+      if (!isOpening) {
+        // Collapsing resets back to BM25 so users never trigger slow CPU rerank unexpectedly
+        $("#search-mode").value = "search";
+      }
+      updateOfflineSearchBadge();
+      updateOfflineVecWarning();
+    });
+
+    $("#search-mode").addEventListener("change", updateOfflineSearchBadge);
+
+    $$(".btn-copy-prompt").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = $(`#prompt-text-${btn.getAttribute("data-idx")}`)?.textContent || "";
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast(state.lang === "zh" ? "已复制示例提问，可粘贴到 AI 对话中使用" : "Prompt copied");
+        } catch {
+          showToast(text);
+        }
       });
     });
 
@@ -734,7 +896,8 @@
       e.preventDefault();
       const query = $("#search-query").value.trim();
       if (!query) return;
-      const mode = $("#search-mode").value;
+      const drawerOpen = !$("#offline-search-drawer").classList.contains("hidden");
+      const mode = drawerOpen ? ($("#search-mode").value || "search") : "search";
       const collection = $("#search-collection").value || null;
       const limit = Number($("#search-limit").value) || 20;
       const btn = $("#btn-search");
@@ -994,6 +1157,16 @@
           nextBox.innerHTML = `<strong>Next Steps</strong><ul>${rep.next_steps.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}</ul>`;
         } else {
           nextBox.classList.add("hidden");
+        }
+        const hwHint = $("#doctor-hw-hint");
+        const cpuProbe = checks.find((c) => /device probe/i.test(c.label) && /running on cpu/i.test(c.detail));
+        if (hwHint && cpuProbe) {
+          hwHint.classList.remove("hidden");
+          hwHint.innerHTML = state.lang === "zh"
+            ? `<strong>硬件探测解读：当前为纯 CPU 环境</strong><p>未检测到 Metal / CUDA / Vulkan 加速。日常建议优先使用 BM25 +「一键接入 AI (MCP)」进行语义查找；纯本地语义重排在 CPU 上耗时较长。</p>`
+            : `<strong>Hardware Probe: CPU-only Environment</strong><p>No Metal / CUDA / Vulkan GPU acceleration detected. Use BM25 + AI MCP for daily semantic search; local CPU reranking is slow.</p>`;
+        } else if (hwHint) {
+          hwHint.classList.add("hidden");
         }
       } catch (err) {
         box.innerHTML = `<div class="empty-state">${escapeHtml(err.message)}</div>`;
