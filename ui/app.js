@@ -1,8 +1,8 @@
 (() => {
   const I18N = {
     zh: {
-      page_title: "MemeDesk — 本地笔记与代码正文检索面板",
-      brand_sub: "查本地文件正文，也能一键交给 AI 翻找",
+      page_title: "MemeDesk — 本地笔记、代码检索",
+      brand_sub: "查本地文件正文，也可交给 AI 翻找",
       ph_gh_mirror: "可选 HTTPS 镜像前缀，如 https://ghfast.top/",
       ph_col_path: "例如 D:\\Notes 或 D:\\Projects\\docs",
       ph_col_name: "留空则使用目录名",
@@ -15,7 +15,7 @@
       engine_missing_desc: "可将 meme.exe 置于同级 bin/ 目录，或在下方一键从 GitHub Release 下载（支持 HTTPS 加速前缀）。",
       btn_download_engine: "一键下载 meme 引擎",
       onboarding_badge: "快速开始",
-      onboarding_title: "三步开始使用：添加文件夹 → 搜关键词 → 按需接给 AI（原文件不动）",
+      onboarding_title: "三步开始使用：添加文件夹 → 搜关键词 → 按需接给 AI",
       btn_refresh: "刷新状态",
       ms1_title: "添加资料文件夹",
       ms1_desc: "原地建立目录索引，不搬动原文件",
@@ -64,8 +64,8 @@
       mcp_hero_badge: "自然语言查找",
       mcp_hero_sub: "无需下载本地模型 · 由你接入的 AI 负责理解与总结",
       mcp_daemon_heading: "把本地文件夹接给 AI，按意思查找直接问它",
-      mcp_daemon_desc: "MemeDesk 只提供本地只读检索入口（MCP），AI 负责拆解关键词、读取命中原文并注明文件路径，不会拿你的文件训练新模型。",
-      mcp_flow_1: "① 你直接用自然语言提问",
+      mcp_daemon_desc: "MemeDesk 只提供本地只读检索入口（MCP），AI 负责拆解关键词、读取命中原文并注明文件路径，不会用文件训练新模型。",
+      mcp_flow_1: "① 自然语言提问",
       mcp_flow_2: "② AI 拆解关键词调用本地 BM25",
       mcp_flow_3: "③ AI 读原文并注明出处路径",
       mcp_privacy_line: "隐私提醒：通过 MCP 连接云端 AI 后，AI 读取的相关片段会随对话发送给对应服务商；涉密文件请仅在本机用 BM25 检索。",
