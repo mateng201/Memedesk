@@ -31,7 +31,7 @@
       all_collections: "全部集合",
       btn_search: "检索",
       searching_fast: "正在检索…",
-      search_hint_line: "BM25 正文关键词检索 · 搜不到返回 0 条，不编造无关结果",
+      search_hint_line: "BM25 正文关键词检索",
       btn_semantic_via_ai: "想按意思找？请接入你的 AI →",
       results_heading: "命中结果",
       search_empty_hint: "输入正文关键词即可检索。首次使用请先到「集合与索引」添加一个本地文件夹。",
