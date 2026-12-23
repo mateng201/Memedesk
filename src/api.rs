@@ -887,9 +887,9 @@ mod tests {
     #[test]
     fn decodes_encoded_windows_meme_paths() {
         let normalized =
-            normalize_document_path("meme://D%3A/Qntx/%E8%90%A5%E9%94%80/a%25b.md").unwrap();
+            normalize_document_path("meme://D%3A/Demo/%E7%AC%94%E8%AE%B0/a%25b.md").unwrap();
         assert!(
-            normalized.ends_with("Qntx/营销/a%b.md") || normalized.ends_with("Qntx\\营销\\a%b.md")
+            normalized.ends_with("Demo/笔记/a%b.md") || normalized.ends_with("Demo\\笔记\\a%b.md")
         );
         assert!(
             normalize_document_path("meme:///C%3A/Notes/file.md")

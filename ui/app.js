@@ -4,7 +4,7 @@
       page_title: "MemeDesk — 本地笔记与代码正文检索面板",
       brand_sub: "查本地文件正文，也能一键交给 AI 翻找",
       ph_gh_mirror: "可选 HTTPS 镜像前缀，如 https://ghfast.top/",
-      ph_col_path: "例如 D:\\Qntx\\营销 或 D:\\Notes",
+      ph_col_path: "例如 D:\\Notes 或 D:\\Projects\\docs",
       ph_col_name: "留空则使用目录名",
       ph_col_mask: "例如 **/*.md 或 **/*.{md,rs,ts,py}",
       ph_custom_bin: "留空则自动探测 bin/meme.exe 或系统 PATH",
