@@ -1,40 +1,37 @@
 # MemeDesk v0.1.0
 
-**MemeDesk** is a single-binary local desktop control panel and 1-click MCP configurator built around the open-source search engine [`qntx/meme`](https://github.com/qntx/meme) (a Rust port of [`tobi/qmd`](https://github.com/tobi/qmd)). It delivers **zero-model local keyword search** out of the box and turns any local notes or code folder into a **1-click AI knowledge base via MCP**—no Python, Node.js, or manual CLI setup required.
+**MemeDesk** is a lightweight, zero-model local desktop panel and 1-click MCP configurator built around [`qntx/meme`](https://github.com/qntx/meme) (a Rust port of [`tobi/qmd`](https://github.com/tobi/qmd)). It skips bulky local AI/vector downloads altogether and focuses on two reliable everyday tasks: **exact BM25 content search** inside local notes and code, and **1-click MCP setup** so the AI tool you already use can read those files for you.
 
 ---
 
-## Key Capabilities
+## Practical Use Cases
 
-### Zero-Model Primary Path: BM25 Search + 1-Click AI (MCP)
-- **BM25 Full-Text Search (Default)**: Instant lookup of exact terms, symbols, and error messages with zero GGUF model downloads required.
-- **AI-Powered Semantic Lookup via MCP (Recommended)**: Automatically detects **Cursor**, **Claude Desktop**, and **Antigravity** (`~/.gemini/config/mcp_config.json`), creates atomic `.json.bak` backups before merging `meme` (`stdio` or persistent `HTTP`), forwards custom `--index` names, provides copyable JSON snippets (compatible with DeepSeek API setups inside MCP clients such as Cherry Studio, Cursor, or Cline), and includes ready-to-copy sample prompts.
-- **Line-Accurate Document Viewer & In-File Navigation**: Displays full files with preserved line numbers, clickable match highlights, internal scrolling, and Ctrl+F-style `1 / N` **Prev / Next** navigation (`Ctrl+F` / `F3`) across Raw Source and Rendered Markdown views, plus one-click URI copying.
+- **Finding a forgotten term, config key, or error line in local Markdown/code**: Point MemeDesk at your folders and get matching file paths, line numbers, and highlighted context instantly. Queries with no match return `0` hits instead of fabricating unrelated suggestions.
+- **Browsing mixed notes and source repos without opening a heavy IDE**: Index Markdown and code extensions (e.g. `**/*.{md,rs,ts,py}`) while keeping every original file untouched in place. Includes Ctrl+F-style in-file `1 / N` **Prev / Next** jumping, line wrap, Raw / Rendered Markdown toggle, and one-click URI copy.
+- **Letting your AI look up local notes instead of copy-pasting**: Generate or merge clean MCP configs for **Cursor**, **Claude Desktop**, and **Antigravity** (`~/.gemini/config/mcp_config.json`) with initial `.json.bak` backups preserved, plus one-click copyable JSON snippets (works with DeepSeek API setups inside MCP clients such as Cherry Studio, Cursor, or Cline) and sample prompts.
 
-### Visual Collection & Index Lifecycle Management
-- Index local Markdown or multi-language source folders (`**/*.{md,rs,ts,py}` glob masks) while keeping original files completely untouched in place.
-- Monitor core index stats (`Files`, `Index Size`, `Collections`) and active database paths, run incremental scans (`update`) and cache compaction (`cleanup`) with live SSE logs, and safely clear active index databases (`.sqlite*`) while preserving registered collection configs (`.yml`) and cached GGUF models.
+---
 
-### Advanced / Offline Mode (Full `qntx/meme` Power Preserved)
-- Local semantic modes (`vsearch`, `query_fast`, `query`), model pulls (`pull`), and vector embedding (`embed`) remain fully available inside collapsible **Advanced / Offline** sections across Search, Collections, and Environment settings—paired with clear hardware and CPU-latency guidance (`~2 GB` models; CPU reranking of ~22 chunks takes ~100s, so local vectors are recommended mainly for strictly offline docs, GPU acceleration, or very large vaults).
-- Includes `HF_ENDPOINT=https://hf-mirror.com` (enabled by default), `MEME_FORCE_CPU=1`, and `meme doctor` diagnostics with plain-language CPU-only guidance.
+## Scope & Limitations
+
+- **No built-in local AI or vector models**: For natural-language lookup by meaning, connect your preferred AI tool via MCP.
+- **Plain-text notes & code only**: Defaults to `.md` files; source files require a glob filter mask. Word (`.docx`), PDF, images, and scans are not directly parsed yet.
+- **Local-only security & privacy**: Serves strictly on `127.0.0.1` with `Host` / `Origin` (including `null` origin) checks, CSP/security headers, index-name traversal validation, mutex-guarded index writes, ANSI-cleaned SSE logs, and HTTPS + SHA-256 verification for optional engine downloads. Pure BM25 stays completely offline with zero telemetry; when connected to a cloud AI via MCP, retrieved excerpts are sent with your chat to that provider.
 
 ---
 
 ## Download & Quickstart (Windows x64)
 
-1. Download **`MemeDesk-win64-portable.zip`** from the Assets section below and extract it to any folder.
+1. Download **`MemeDesk-win64-portable.zip`** from the Assets section below and extract it anywhere.
    Package contents:
    - `meme-desk.exe` — Single-binary local WebUI server (embedded UI assets)
    - `bin/meme.exe` — Bundled `qntx/meme` core search engine (`v1.0.0`)
-   - `README.md` — Detailed user guide
-   - `LICENSE-meme-MIT.txt`, `LICENSE-meme-APACHE.txt`, `LICENSE-meme-UPSTREAM.txt` — Full open-source license texts
-2. Double-click **`meme-desk.exe`**. Your default browser will open `http://127.0.0.1:8182`.
-3. Add a local folder under **Collections & Index**, verify instant **BM25** lookup in **Search & Preview**, then open **1-Click AI (MCP)** to connect your AI tool for natural-language semantic search.
+   - `README.md` — User guide
+   - `LICENSE-meme-MIT.txt`, `LICENSE-meme-APACHE.txt`, `LICENSE-meme-UPSTREAM.txt` — Open-source license texts
+2. Double-click **`meme-desk.exe`** to open `http://127.0.0.1:8182`.
+3. Add a folder under **Collections & Index**, run a keyword search in **Search & Preview**, and optionally open **AI MCP Setup** to connect your AI tool.
 
 ### Integrity Verification (SHA-256)
-
-Verify the downloaded archive in PowerShell:
 
 ```powershell
 Get-FileHash .\MemeDesk-win64-portable.zip -Algorithm SHA256
@@ -42,31 +39,17 @@ Get-FileHash .\MemeDesk-win64-portable.zip -Algorithm SHA256
 
 Expected SHA-256 for `MemeDesk-win64-portable.zip`:
 ```text
-E02ECFB7D2DA05DA9BE6173B4C34B98CF67B6FA6B8BFDDE1B5B43FB4B307EE07
+CB983771AD5FADF8BFE0D1B5DC4C38E32FD6D1D141970B155315722EF671F2A3
 ```
 
----
+### Windows Notes
 
-## Security & Reliability Hardening
-
-- **Strict Validation & Local Security**: Enforces `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` on index names (blocking path traversal), validates MCP port (`1024–65535`) and custom `meme.exe` paths explicitly, rejects leading `-` CLI option markers (including collection masks), verifies local `Host` / `Origin` (blocking cross-origin and `null` origins), and adds `CSP`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer` headers.
-- **Verified Engine Downloads**: Restricts optional mirror prefixes to HTTPS, blocks HTTPS downgrade redirects (capped at 10 hops), verifies platform SHA-256 archive digests, and performs bounded extraction on blocking threads.
-- **Concurrency, Process & Backup Safety**: Shares a non-blocking index write lock (`409 Conflict`) across collection mutations, background tasks, and index resets; tracks managed HTTP MCP port/liveness separately and captures startup stderr; cleans ANSI/CR task log output with SSE lag warnings; refuses in-memory settings updates if disk write fails; and preserves the first original `.json.bak` MCP backup.
-- **UI & i18n Fixes**: Preserves code-block line numbers, protects inline code spans and HTML entities during rendering/highlighting, clears stale preview titles and form masks, scopes `Ctrl+F` to Search & Preview, adds collection-remove confirmation and raw line-wrap toggle, keeps the Refresh button pinned to the header while onboarding auto-hides on live completion, and aligns bilingual labels/placeholders and MCP snippet previews (`stdio` / `HTTP`).
-
----
-
-## Notes & Scope
-
-- **Windows SmartScreen**: As an unsigned open-source binary, running `meme-desk.exe` for the first time may show a Windows Defender SmartScreen prompt. After verifying the SHA-256 hash above, click **More info** -> **Run anyway**.
-- **Windows Agent Skill Symlink Note**: Without Windows Developer Mode or Administrator privileges, upstream `meme skill install --global --yes` may report `os error 1314` when creating `~/.claude/skills/meme` (while `~/.agents/skills/meme` may already be written). MemeDesk surfaces a plain-language hint explaining this requirement.
-- **Bundled Engine Acceleration**: The bundled `bin/meme.exe` defaults to CPU inference on Windows; use `BM25 + 1-Click AI (MCP)` for instant daily semantic lookup.
-- **Supported File Types**: Defaults to `.md` files; source repositories require a glob filter mask (such as `**/*.{md,rs,ts,py}`). Word (`.docx`), PDF, images, and scans are not directly parsed yet.
-- **Privacy & Network Boundaries**: BM25 indexing and search run exclusively on `127.0.0.1` with zero telemetry or background uploads, and original files are never modified. Cloud AI tools connected via MCP receive retrieved excerpts with your chat prompt; keep sensitive files on local BM25 or optional offline vectors.
+- **SmartScreen**: As an unsigned binary, first launch may trigger Windows Defender SmartScreen. Verify the SHA-256 hash above, then click **More info** -> **Run anyway**.
+- **Agent Skill symlink privilege (`os error 1314`)**: On Windows without Developer Mode or Administrator privileges, creating the `~/.claude/skills/meme` symlink may fail while `~/.agents/skills/meme` is already written; MemeDesk surfaces clear guidance if that occurs.
 
 ---
 
 ## Acknowledgements & License
 
-- Built around [`qntx/meme`](https://github.com/qntx/meme) (dual-licensed under MIT OR Apache-2.0), upstreamed from [`tobi/qmd`](https://github.com/tobi/qmd) (MIT License).
-- MemeDesk itself is dual-licensed under **MIT OR Apache-2.0**.
+- Built around [`qntx/meme`](https://github.com/qntx/meme) (MIT OR Apache-2.0), upstreamed from [`tobi/qmd`](https://github.com/tobi/qmd) (MIT License).
+- MemeDesk is dual-licensed under **MIT OR Apache-2.0**.

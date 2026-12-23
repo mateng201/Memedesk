@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MemeDesk — 本地笔记与代码搜索控制面板</title>
+  <title>MemeDesk — 本地笔记与代码正文检索面板</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2310b981'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='sans-serif' font-weight='800' font-size='18' fill='%23051610'%3EM%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -14,7 +15,7 @@
         <div class="brand-logo" aria-hidden="true">M</div>
         <div>
           <div class="brand-name">MemeDesk <span class="badge badge-accent">v0.1</span></div>
-          <div class="brand-sub" data-i18n="brand_sub">零模型秒查本地文件正文 · 一键接入 AI 查资料</div>
+          <div class="brand-sub" data-i18n="brand_sub">查本地文件正文，也能一键交给 AI 翻找</div>
         </div>
       </div>
 
@@ -40,20 +41,20 @@
     <section id="engine-banner" class="banner banner-warn hidden">
       <div class="banner-body">
         <strong data-i18n="engine_missing_title">未检测到 meme.exe 核心引擎</strong>
-        <p data-i18n="engine_missing_desc">可将 meme.exe 置于同级 bin/ 目录，或在下方一键从 GitHub Release 下载（支持国内加速前缀）。</p>
+        <p data-i18n="engine_missing_desc">可将 meme.exe 置于同级 bin/ 目录，或在下方一键从 GitHub Release 下载（支持 HTTPS 加速前缀）。</p>
         <div class="inline-form">
-          <input id="input-gh-mirror" type="text" placeholder="可选镜像前缀，如 https://ghfast.top/" data-i18n-placeholder="ph_gh_mirror" />
+          <input id="input-gh-mirror" type="text" placeholder="可选 HTTPS 镜像前缀，如 https://ghfast.top/" data-i18n-placeholder="ph_gh_mirror" />
           <button id="btn-download-engine" class="btn btn-primary" type="button" data-i18n="btn_download_engine">一键下载 meme 引擎</button>
         </div>
       </div>
     </section>
 
-    <!-- First-Time 4-Step Guide -->
+    <!-- First-Time 3-Step Guide -->
     <section id="onboarding-strip" class="onboarding-card">
       <div class="onboarding-head">
         <div>
-          <span class="badge badge-info" data-i18n="onboarding_badge">第一次使用</span>
-          <strong data-i18n="onboarding_title">先用零模型秒查正文，再一键接入 AI “按意思找”（原文件不动）</strong>
+          <span class="badge badge-info" data-i18n="onboarding_badge">快速开始</span>
+          <strong data-i18n="onboarding_title">三步开始使用：添加文件夹 → 搜关键词 → 按需接给 AI（原文件不动）</strong>
         </div>
       </div>
       <div class="milestones">
@@ -61,28 +62,21 @@
           <span class="ms-num">1</span>
           <div class="ms-body">
             <div class="ms-title" data-i18n="ms1_title">添加资料文件夹</div>
-            <div class="ms-desc" data-i18n="ms1_desc">给笔记/代码起个名，原地建索引</div>
+            <div class="ms-desc" data-i18n="ms1_desc">原地建立目录索引，不搬动原文件</div>
           </div>
         </button>
         <button class="milestone" id="ms-search" data-goto="search" type="button">
           <span class="ms-num">2</span>
           <div class="ms-body">
-            <div class="ms-title" data-i18n="ms2_title">按关键词先搜一次</div>
-            <div class="ms-desc" data-i18n="ms2_desc">零模型秒查正文，支持行号高亮</div>
+            <div class="ms-title" data-i18n="ms2_title">按关键词搜一次</div>
+            <div class="ms-desc" data-i18n="ms2_desc">查正文与行号，搜不到返回 0 条</div>
           </div>
         </button>
-        <button class="milestone ms-recommended" id="ms-mcp" data-goto="mcp" type="button">
+        <button class="milestone" id="ms-mcp" data-goto="mcp" type="button">
           <span class="ms-num">3</span>
           <div class="ms-body">
-            <div class="ms-title"><span data-i18n="ms3_title">一键接入 AI 查资料</span> <span class="badge badge-accent" data-i18n="badge_recommended">推荐</span></div>
-            <div class="ms-desc" data-i18n="ms3_desc">接通 Cursor / Claude / Antigravity 或兼容客户端，用更聪明的 AI“按意思找”</div>
-          </div>
-        </button>
-        <button class="milestone" id="ms-models" data-goto="collections-offline" type="button">
-          <span class="ms-num">4</span>
-          <div class="ms-body">
-            <div class="ms-title" data-i18n="ms4_title">纯本地向量（离线进阶）</div>
-            <div class="ms-desc" data-i18n="ms4_desc">仅绝不上云或有独显时按需启用</div>
+            <div class="ms-title" data-i18n="ms3_title">一键接入 AI（按意思找）</div>
+            <div class="ms-desc" data-i18n="ms3_desc">接通 Cursor / Claude / Antigravity 或兼容客户端，让 AI 直接翻找资料</div>
           </div>
         </button>
       </div>
@@ -91,19 +85,19 @@
     <!-- Navigation Tabs -->
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="search" type="button" data-i18n="tab_search">本地检索 &amp; 预览</button>
-      <button class="tab tab-mcp" data-tab="mcp" type="button"><span data-i18n="tab_mcp">一键接入 AI (MCP)</span> <span class="badge badge-accent tab-rec" data-i18n="badge_recommended">推荐</span></button>
-      <button class="tab" data-tab="collections" type="button" data-i18n="tab_collections">集合与索引管理</button>
-      <button class="tab" data-tab="doctor" type="button" data-i18n="tab_doctor">环境与体检</button>
+      <button class="tab" data-tab="mcp" type="button" data-i18n="tab_mcp">接入 AI (MCP)</button>
+      <button class="tab" data-tab="collections" type="button" data-i18n="tab_collections">集合与索引</button>
+      <button class="tab" data-tab="doctor" type="button" data-i18n="tab_doctor">设置与体检</button>
     </nav>
 
     <!-- Toast Notification -->
     <div id="toast" class="toast hidden" role="status"></div>
 
-    <!-- TAB 1: SEARCH & PREVIEW -->
+    <!-- TAB 1: BM25 SEARCH & PREVIEW -->
     <main class="tab-panel active" id="panel-search">
       <div class="search-bar-card">
         <form id="form-search" class="search-form">
-          <input id="search-query" type="text" autocomplete="off" placeholder="搜文件正文里的关键词（如 UTM、函数名、报错原文）..." data-i18n-placeholder="search_placeholder" />
+          <input id="search-query" type="text" autocomplete="off" placeholder="输入正文关键词（如 UTM、函数名、报错原文）..." data-i18n-placeholder="search_placeholder" />
           <select id="search-collection">
             <option value="" data-i18n="all_collections">全部集合</option>
           </select>
@@ -115,33 +109,9 @@
           <button id="btn-search" class="btn btn-primary" type="submit" data-i18n="btn_search">检索</button>
         </form>
         <div class="search-subbar">
-          <div class="search-meta" id="search-meta" data-i18n="search_hint_line">BM25 极速全文检索 · 无需下载模型，秒级定位正文与行号</div>
+          <div class="search-meta" id="search-meta" data-i18n="search_hint_line">BM25 正文关键词检索 · 搜不到返回 0 条，不编造无关结果</div>
           <div class="search-subactions">
-            <button id="btn-goto-mcp-cta" class="btn btn-accent-outline btn-sm" type="button" data-i18n="btn_semantic_via_ai">想“按意思找”？一键接入 AI →</button>
-            <button id="btn-toggle-offline-search" class="btn btn-ghost btn-sm" type="button" aria-expanded="false">
-              <span data-i18n="btn_offline_search_toggle">高级：本地离线语义模式</span>
-              <span id="offline-toggle-caret" aria-hidden="true">▸</span>
-            </button>
-          </div>
-        </div>
-        <div id="offline-search-drawer" class="offline-drawer hidden">
-          <div class="offline-drawer-row">
-            <label class="offline-mode-label" for="search-mode" data-i18n="lbl_offline_mode">本地检索模式</label>
-            <select id="search-mode" title="检索模式">
-              <option value="search" data-i18n="mode_bm25">BM25 极速关键词（零模型，推荐日常使用）</option>
-              <option value="vsearch" data-i18n="mode_vec">纯语义向量 (vsearch · 需先下载模型并建向量)</option>
-              <option value="query_fast" data-i18n="mode_fast_hybrid">关键词+意思 · 快速混合 (跳过深度重排)</option>
-              <option value="query" data-i18n="mode_hybrid">关键词+意思 · 混合精排 (纯 CPU 下可能极慢)</option>
-            </select>
-            <span id="active-offline-badge" class="badge badge-warn hidden"></span>
-          </div>
-          <div class="hardware-notice">
-            <strong data-i18n="hw_notice_title">真实硬件与耗时提醒</strong>
-            <p data-i18n="hw_notice_desc">纯本地语义模式需额外下载约 2 GB 模型；默认轻量模型对中文短句区分度有限，且在无独显 / 纯 CPU 下执行混合精排（Qwen3-Reranker-0.6B）重排约 22 个候选块实测耗时约 100 秒。仅建议在「涉密绝不上云 / 具备独立显卡（CUDA、Vulkan、Metal）/ 万级以上文档库」时启用；一般场景优先接入 AI 调用 BM25，准确率更高且秒级响应。</p>
-          </div>
-          <div id="offline-vec-warning" class="offline-vec-warn hidden">
-            <span data-i18n="offline_vec_missing">当前索引尚未生成向量（0 条）。如需体验纯本地语义模式，请先准备模型与向量。</span>
-            <button id="btn-goto-offline-vectors" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_goto_offline_vectors">前往准备模型与向量 →</button>
+            <button id="btn-goto-mcp-cta" class="btn btn-accent-outline btn-sm" type="button" data-i18n="btn_semantic_via_ai">想按意思找？请接入你的 AI →</button>
           </div>
         </div>
       </div>
@@ -153,7 +123,7 @@
             <span id="results-count" class="muted">0</span>
           </div>
           <div id="results-list" class="results-list">
-            <div class="empty-state" data-i18n="search_empty_hint">输入正文关键词即可开搜。首次使用请先到「集合与索引管理」添加一个本地文件夹。</div>
+            <div class="empty-state" data-i18n="search_empty_hint">输入正文关键词即可检索。首次使用请先到「集合与索引」添加一个本地文件夹。</div>
           </div>
         </section>
 
@@ -179,17 +149,17 @@
       </div>
     </main>
 
-    <!-- TAB 3 (NOW TAB 2): ONE-CLICK AI (MCP) CENTER -->
+    <!-- TAB 2: ONE-CLICK AI (MCP) CENTER -->
     <main class="tab-panel" id="panel-mcp">
       <div class="card mcp-hero-card">
         <div class="mcp-hero">
           <div class="mcp-hero-copy">
             <div class="mcp-hero-kicker">
-              <span class="badge badge-accent" data-i18n="mcp_hero_badge">推荐“按意思找”主力方案</span>
-              <span class="muted" data-i18n="mcp_hero_sub">零模型下载 · 毫秒级 BM25 · 中文理解取决于你接入的 AI</span>
+              <span class="badge badge-accent" data-i18n="mcp_hero_badge">自然语言查找</span>
+              <span class="muted" data-i18n="mcp_hero_sub">无需下载本地模型 · 由你接入的 AI 负责理解与总结</span>
             </div>
-            <h3 data-i18n="mcp_daemon_heading">接入你的 AI，直接“按意思”查找全部本地资料</h3>
-            <p class="muted" data-i18n="mcp_daemon_desc">MCP 可以理解成让 AI 调用本地查资料工具的连接通道。MemeDesk 负责原地检索，你的 AI 负责理解问题、总结并注明出处，不会拿你的文件训练新模型。</p>
+            <h3 data-i18n="mcp_daemon_heading">把本地文件夹接给 AI，按意思查找直接问它</h3>
+            <p class="muted" data-i18n="mcp_daemon_desc">MemeDesk 只提供本地只读检索入口（MCP），AI 负责拆解关键词、读取命中原文并注明文件路径，不会拿你的文件训练新模型。</p>
           </div>
           <div class="mcp-controls">
             <span id="mcp-uptime" class="muted"></span>
@@ -198,14 +168,14 @@
           </div>
         </div>
         <div class="mcp-flow-strip">
-          <div class="flow-step" data-i18n="mcp_flow_1">① 你用自然语言提问</div>
+          <div class="flow-step" data-i18n="mcp_flow_1">① 你直接用自然语言提问</div>
           <span class="flow-arrow" aria-hidden="true">→</span>
-          <div class="flow-step" data-i18n="mcp_flow_2">② AI 自动拆解关键词调用本地 BM25</div>
+          <div class="flow-step" data-i18n="mcp_flow_2">② AI 拆解关键词调用本地 BM25</div>
           <span class="flow-arrow" aria-hidden="true">→</span>
-          <div class="flow-step" data-i18n="mcp_flow_3">③ AI 读取原文片段并注明出处</div>
+          <div class="flow-step" data-i18n="mcp_flow_3">③ AI 读原文并注明出处路径</div>
         </div>
-        <div class="mcp-note-line" data-i18n="mcp_privacy_line">隐私提醒：通过 MCP 连接云端 AI 后，AI 读取的相关片段会随对话发送给该服务商；高度涉密文件请仅在本机使用 BM25 或离线向量。</div>
-        <div class="mcp-note-line muted" data-i18n="mcp_deepseek_note">使用 DeepSeek 等模型？网页版暂不支持直连本地 MCP；只需在支持 MCP 的客户端（如 Cherry Studio、Cursor、Cline 等）中配置 DeepSeek API，并复制下方任意卡片中的 JSON 配置片段填入即可。</div>
+        <div class="mcp-note-line" data-i18n="mcp_privacy_line">隐私提醒：通过 MCP 连接云端 AI 后，AI 读取的相关片段会随对话发送给对应服务商；涉密文件请仅在本机用 BM25 检索。</div>
+        <div class="mcp-note-line muted" data-i18n="mcp_deepseek_note">使用 DeepSeek 等模型？网页版不支持直连本地 MCP；可在支持 MCP 的客户端（如 Cherry Studio、Cursor、Cline 等）中配置 DeepSeek API，并复制下方卡片中的 JSON 配置片段填入。</div>
         <div class="prompt-examples">
           <div class="prompt-examples-title" data-i18n="prompt_examples_title">接入后试试这样问（点击复制）：</div>
           <div class="prompt-list">
@@ -225,7 +195,7 @@
         <div class="pane-head">
           <div>
             <h3 data-i18n="mcp_clients_heading">一键写入 AI 软件配置</h3>
-            <p class="muted" data-i18n="mcp_clients_desc">自动检测 Cursor、Claude Desktop、Antigravity 配置文件，写入前先创建 .bak 备份；写入后请到对应 AI 软件中确认工具已启用。其他支持 MCP 的客户端可直接点击卡片上的「复制 JSON」。</p>
+            <p class="muted" data-i18n="mcp_clients_desc">自动检测 Cursor、Claude Desktop、Antigravity 配置文件，写入前先保留首次 .bak 原始备份；其他支持 MCP 的客户端可直接点击卡片上的「复制 JSON」。</p>
           </div>
           <button id="btn-install-skill" class="btn btn-secondary" type="button" data-i18n="btn_install_skill">安装 Meme Agent Skill</button>
         </div>
@@ -233,12 +203,12 @@
       </div>
     </main>
 
-    <!-- TAB 2 (NOW TAB 3): COLLECTIONS & INDEX MANAGEMENT -->
+    <!-- TAB 3: COLLECTIONS & INDEX MANAGEMENT -->
     <main class="tab-panel" id="panel-collections">
       <div class="grid-two">
         <section class="card">
           <h3 data-i18n="add_col_heading">添加资料文件夹</h3>
-          <p class="muted" data-i18n="add_col_desc">默认读取 .md 笔记，原文件不会被移动或改动；若需索引代码，请在下方填写文件筛选规则。暂不直接解析 Word、PDF、图片或扫描件。</p>
+          <p class="muted" data-i18n="add_col_desc">默认读取 .md 笔记，原文件不会被移动或改动；如需索引代码，请在下方填写文件筛选规则。暂不直接解析 Word、PDF、图片或扫描件。</p>
           <form id="form-add-col" class="stack-form">
             <label>
               <span data-i18n="lbl_dir_path">本地文件夹路径</span>
@@ -246,11 +216,11 @@
             </label>
             <div class="row-two">
               <label>
-                <span data-i18n="lbl_col_name">集合名称（给这组资料起个名，可选）</span>
+                <span data-i18n="lbl_col_name">集合名称（可选）</span>
                 <input id="col-name" type="text" placeholder="留空则使用目录名" data-i18n-placeholder="ph_col_name" />
               </label>
               <label>
-                <span data-i18n="lbl_col_mask">文件过滤 Mask（留空仅扫 .md，代码需填写）</span>
+                <span data-i18n="lbl_col_mask">文件过滤 Mask（留空仅扫 .md）</span>
                 <input id="col-mask" type="text" placeholder="例如 **/*.md 或 **/*.{md,rs,ts,py}" data-i18n-placeholder="ph_col_mask" />
               </label>
             </div>
@@ -270,8 +240,8 @@
             <h3 data-i18n="tasks_heading">索引维护</h3>
             <span id="status-summary" class="muted">--</span>
           </div>
-          <p class="muted" style="margin: 0 0 10px;" data-i18n="tasks_hint">资料新增或修改后点击「增量扫描」同步目录即可立即检索或供 AI 调用，无需下载任何模型。</p>
-          <div class="stats-grid stats-grid-three" id="index-stats-grid">
+          <p class="muted" style="margin: 0 0 10px;" data-i18n="tasks_hint">资料新增、修改或删除后，点击「增量扫描」同步目录即可供本机搜索和 AI MCP 使用。</p>
+          <div class="stats-grid" id="index-stats-grid">
             <div class="stat-box"><span class="stat-k" data-i18n="stat_files">文件数</span><strong id="st-files">-</strong></div>
             <div class="stat-box"><span class="stat-k" data-i18n="stat_size">索引体积</span><strong id="st-size">-</strong></div>
             <div class="stat-box"><span class="stat-k" data-i18n="stat_cols">已配置集合</span><strong id="st-cols-count">-</strong></div>
@@ -279,7 +249,7 @@
 
           <div id="storage-paths-box" class="storage-meta">
             <div><span data-i18n="lbl_index_db_path">索引数据库路径</span>: <code id="lbl-db-path">-</code></div>
-            <div class="muted" data-i18n="storage_isolation_note">不同文件夹默认共用同一索引排序池；如需完全隔离可在「环境与体检」切换「Meme Index 名称」。</div>
+            <div class="muted" data-i18n="storage_isolation_note">不同文件夹默认共用同一索引；如需完全隔离，可在「设置与体检」切换「Meme Index 名称」。</div>
           </div>
 
           <div class="action-bar">
@@ -287,30 +257,6 @@
             <button class="btn btn-ghost task-btn" data-kind="cleanup" type="button" data-i18n="btn_task_cleanup">清理缓存 (cleanup)</button>
             <button id="btn-reset-index" class="btn btn-danger" type="button" data-i18n="btn_reset_index">清除索引数据</button>
           </div>
-
-          <details id="offline-vector-details" class="advanced-details">
-            <summary>
-              <span data-i18n="offline_vec_summary">高级 / 离线模式：本地语义模型与向量（可选）</span>
-              <span id="offline-vec-badge" class="badge">未启用 · 无需下载</span>
-            </summary>
-            <div class="advanced-details-body">
-              <div class="hardware-notice">
-                <strong data-i18n="hw_notice_title">真实硬件与耗时提醒</strong>
-                <p data-i18n="hw_notice_desc">纯本地语义模式需额外下载约 2 GB 模型；默认轻量模型对中文短句区分度有限，且在无独显 / 纯 CPU 下执行混合精排（Qwen3-Reranker-0.6B）重排约 22 个候选块实测耗时约 100 秒。仅建议在「涉密绝不上云 / 具备独立显卡（CUDA、Vulkan、Metal）/ 万级以上文档库」时启用；一般场景优先接入 AI 调用 BM25，准确率更高且秒级响应。</p>
-              </div>
-              <div class="stats-grid stats-grid-two">
-                <div class="stat-box"><span class="stat-k" data-i18n="stat_vecs">已嵌入向量</span><strong id="st-vecs">-</strong></div>
-                <div class="stat-box"><span class="stat-k" data-i18n="stat_pending">待向量化</span><strong id="st-pending">-</strong></div>
-              </div>
-              <div class="storage-meta">
-                <div><span data-i18n="lbl_models_dir_path">模型缓存目录</span>: <code id="lbl-models-dir">-</code></div>
-              </div>
-              <div class="action-bar" style="margin-bottom: 0;">
-                <button class="btn btn-secondary task-btn" data-kind="pull" type="button" data-i18n="btn_task_pull">拉取模型 (pull)</button>
-                <button class="btn btn-primary task-btn" data-kind="embed" type="button" data-i18n="btn_task_embed">生成向量 (embed)</button>
-              </div>
-            </div>
-          </details>
 
           <div class="log-header">
             <span data-i18n="log_heading">实时任务日志 (SSE)</span>
@@ -321,11 +267,11 @@
       </div>
     </main>
 
-    <!-- TAB 4: ENVIRONMENT & DOCTOR -->
+    <!-- TAB 4: SETTINGS & DOCTOR -->
     <main class="tab-panel" id="panel-doctor">
       <div class="grid-two">
         <section class="card">
-          <h3 data-i18n="settings_heading">基础服务设置</h3>
+          <h3 data-i18n="settings_heading">基础设置</h3>
           <form id="form-settings" class="stack-form">
             <div class="row-two">
               <label>
@@ -341,27 +287,6 @@
               <span data-i18n="set_custom_bin">自定义 meme.exe 路径（可选）</span>
               <input id="set-custom-bin" type="text" placeholder="留空则自动探测 bin/meme.exe 或系统 PATH" data-i18n-placeholder="ph_custom_bin" />
             </label>
-            <details id="offline-env-details" class="advanced-details">
-              <summary>
-                <span data-i18n="offline_env_summary">高级 / 离线模型环境设置（仅使用本地向量时需要）</span>
-              </summary>
-              <div class="advanced-details-body stack-form">
-                <label class="checkbox-row">
-                  <input id="set-hf-mirror" type="checkbox" checked />
-                  <div>
-                    <strong data-i18n="set_mirror_title">默认启用 HuggingFace 国内镜像 (hf-mirror.com)</strong>
-                    <div class="muted" data-i18n="set_mirror_desc">所有 pull / embed / MCP 子进程自动注入 HF_ENDPOINT=https://hf-mirror.com</div>
-                  </div>
-                </label>
-                <label class="checkbox-row">
-                  <input id="set-force-cpu" type="checkbox" />
-                  <div>
-                    <strong data-i18n="set_cpu_title">强制 CPU 推理 (MEME_FORCE_CPU=1)</strong>
-                    <div class="muted" data-i18n="set_cpu_desc">若本机无独立显卡或 CUDA 驱动报错，勾选此项可稳定运行向量与重排（纯 CPU 速度较慢）</div>
-                  </div>
-                </label>
-              </div>
-            </details>
             <button class="btn btn-primary" type="submit" data-i18n="btn_save_settings">保存配置</button>
           </form>
         </section>
@@ -371,9 +296,8 @@
             <h3 data-i18n="doctor_heading">系统体检 (meme doctor)</h3>
             <button id="btn-run-doctor" class="btn btn-secondary btn-sm" type="button" data-i18n="btn_run_doctor">运行体检</button>
           </div>
-          <div id="doctor-hw-hint" class="hardware-notice hidden"></div>
           <div id="doctor-checks" class="doctor-checks">
-            <div class="empty-state" data-i18n="doctor_empty">点击「运行体检」检查本地索引、SQLite、模型缓存、AST 解析器及硬件环境。</div>
+            <div class="empty-state" data-i18n="doctor_empty">点击「运行体检」检查本地索引、SQLite、集合配置与运行环境。</div>
           </div>
           <div id="doctor-next" class="doctor-next hidden"></div>
         </section>
@@ -382,7 +306,7 @@
 
     <!-- Local Privacy & Boundary Notice Footer -->
     <footer class="privacy-footer" data-i18n="privacy_footer">
-      使用边界与本地隐私说明：BM25 目录整理与检索均在本机完成（127.0.0.1，不含遥测或上传），原文件留在原位置不作改动；默认读取 .md 笔记，代码需设后缀规则，暂不支持 Word/PDF/图片。接入云端 AI（MCP）后，AI 读取到的相关片段会随对话发送至对应服务商；涉密文件请仅在本机使用 BM25 或可选离线向量。
+      使用边界与本地隐私说明：BM25 索引建立与检索均在本机完成（127.0.0.1，不含遥测或上传），原文件留在原位置不作改动；默认读取 .md 笔记，代码需设后缀规则，暂不支持 Word/PDF/图片。按意思找请直接问接入的 AI；连接云端 AI（MCP）后，AI 读取到的相关片段会随对话发送给对应服务商。
     </footer>
   </div>
 

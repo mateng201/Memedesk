@@ -13,7 +13,6 @@ use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, broadcast};
 
 const OFFICIAL_VERSION: &str = "1.0.0";
-const DEFAULT_HF_MIRROR: &str = "https://hf-mirror.com";
 const MAX_TASK_LOGS: usize = 300;
 const MAX_TASK_LOG_LINE_BYTES: usize = 16 * 1024;
 const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
@@ -26,15 +25,12 @@ const MAX_DOWNLOAD_REDIRECTS: usize = 10;
 pub struct Milestones {
     pub added_collection: bool,
     pub ran_search: bool,
-    pub pulled_models: bool,
     pub configured_mcp: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub use_hf_mirror: bool,
-    pub force_cpu: bool,
     pub mcp_port: u16,
     pub index_name: Option<String>,
     pub custom_meme_bin: Option<String>,
@@ -45,8 +41,6 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            use_hf_mirror: true,
-            force_cpu: false,
             mcp_port: 8181,
             index_name: None,
             custom_meme_bin: None,
@@ -731,12 +725,6 @@ pub fn build_command(bin: &Path, settings: &Settings, args: &[&str]) -> Command 
     }
     cmd.args(args);
     cmd.env("NO_COLOR", "1");
-    if settings.use_hf_mirror && std::env::var_os("HF_ENDPOINT").is_none() {
-        cmd.env("HF_ENDPOINT", DEFAULT_HF_MIRROR);
-    }
-    if settings.force_cpu {
-        cmd.env("MEME_FORCE_CPU", "1");
-    }
     #[cfg(windows)]
     {
         // CREATE_NO_WINDOW prevents flashing console windows on GUI calls
@@ -1037,11 +1025,6 @@ pub async fn start_streaming_task(
             t.logs.push_back(summary_line.clone());
             t.running = false;
             t.last_status = final_status.to_owned();
-        }
-        if ok && kind == "pull" {
-            let mut s = state_bg.settings.lock().await;
-            s.milestones.pulled_models = true;
-            let _ = save_settings(&state_bg.settings_path, &s);
         }
         let _ = state_bg.task_tx.send(TaskEvent {
             job_id,
@@ -1689,8 +1672,8 @@ mod tests {
 
         let result = start_streaming_task(
             Arc::clone(&state),
-            "pull".to_owned(),
-            vec!["pull".to_owned()],
+            "update".to_owned(),
+            vec!["update".to_owned()],
         )
         .await;
         assert!(result.is_err());

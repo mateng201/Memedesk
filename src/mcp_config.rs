@@ -63,7 +63,6 @@ pub fn build_meme_server_entry(
     transport: &str,
     meme_bin: &str,
     http_port: u16,
-    use_hf_mirror: bool,
     index_name: Option<&str>,
 ) -> Value {
     if transport == "http" {
@@ -84,12 +83,6 @@ pub fn build_meme_server_entry(
         let mut obj = Map::new();
         obj.insert("command".to_owned(), json!(meme_bin));
         obj.insert("args".to_owned(), json!(args));
-        if use_hf_mirror {
-            obj.insert(
-                "env".to_owned(),
-                json!({ "HF_ENDPOINT": "https://hf-mirror.com" }),
-            );
-        }
         Value::Object(obj)
     }
 }
@@ -98,10 +91,9 @@ pub fn build_client_snippet(
     transport: &str,
     meme_bin: &str,
     http_port: u16,
-    use_hf_mirror: bool,
     index_name: Option<&str>,
 ) -> String {
-    let entry = build_meme_server_entry(transport, meme_bin, http_port, use_hf_mirror, index_name);
+    let entry = build_meme_server_entry(transport, meme_bin, http_port, index_name);
     let wrapper = json!({
         "mcpServers": {
             "meme": entry
@@ -136,12 +128,10 @@ pub fn is_meme_configured(path: &Path) -> bool {
 pub fn list_client_targets(
     meme_bin: &str,
     http_port: u16,
-    use_hf_mirror: bool,
     index_name: Option<&str>,
 ) -> Vec<ClientTargetInfo> {
-    let snippet_stdio =
-        build_client_snippet("stdio", meme_bin, http_port, use_hf_mirror, index_name);
-    let snippet_http = build_client_snippet("http", meme_bin, http_port, use_hf_mirror, index_name);
+    let snippet_stdio = build_client_snippet("stdio", meme_bin, http_port, index_name);
+    let snippet_http = build_client_snippet("http", meme_bin, http_port, index_name);
 
     detect_client_paths()
         .into_iter()
@@ -169,7 +159,6 @@ pub fn write_meme_config_to_file(
     transport: &str,
     meme_bin: &str,
     http_port: u16,
-    use_hf_mirror: bool,
     index_name: Option<&str>,
 ) -> Result<Option<PathBuf>, String> {
     if !matches!(transport, "stdio" | "http") {
@@ -215,7 +204,7 @@ pub fn write_meme_config_to_file(
         None
     };
 
-    let entry = build_meme_server_entry(transport, meme_bin, http_port, use_hf_mirror, index_name);
+    let entry = build_meme_server_entry(transport, meme_bin, http_port, index_name);
     servers_obj.insert("meme".to_owned(), entry);
 
     let pretty = serde_json::to_string_pretty(&root).map_err(|e| format!("serialize: {e}"))?;
@@ -240,31 +229,22 @@ mod tests {
         )
         .unwrap();
 
-        let bak = write_meme_config_to_file(
-            &cfg,
-            "stdio",
-            "C:\\bin\\meme.exe",
-            8181,
-            true,
-            Some("notes"),
-        )
-        .unwrap();
+        let bak =
+            write_meme_config_to_file(&cfg, "stdio", "C:\\bin\\meme.exe", 8181, Some("notes"))
+                .unwrap();
         assert!(bak.is_some());
         let bak_path = bak.unwrap();
         assert!(bak_path.is_file());
         let original_backup = std::fs::read_to_string(&bak_path).unwrap();
         assert_eq!(current_meme_transport(&cfg).as_deref(), Some("stdio"));
+        let stdio_cfg: Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert!(stdio_cfg["mcpServers"]["meme"].get("env").is_none());
 
         // Second write (switching to HTTP) must preserve the initial original backup
-        let bak2 = write_meme_config_to_file(
-            &cfg,
-            "http",
-            "C:\\bin\\meme.exe",
-            18181,
-            true,
-            Some("notes"),
-        )
-        .unwrap();
+        let bak2 =
+            write_meme_config_to_file(&cfg, "http", "C:\\bin\\meme.exe", 18181, Some("notes"))
+                .unwrap();
         assert_eq!(bak2.as_deref(), Some(bak_path.as_path()));
         assert_eq!(std::fs::read_to_string(&bak_path).unwrap(), original_backup);
         assert_eq!(current_meme_transport(&cfg).as_deref(), Some("http"));
@@ -287,7 +267,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = dir.join("mcp.json");
         std::fs::write(&cfg, "{\"keep\":true}").unwrap();
-        assert!(write_meme_config_to_file(&cfg, "invalid", "meme", 8181, false, None).is_err());
+        assert!(write_meme_config_to_file(&cfg, "invalid", "meme", 8181, None).is_err());
         assert_eq!(std::fs::read_to_string(&cfg).unwrap(), "{\"keep\":true}");
         let _ = std::fs::remove_dir_all(&dir);
     }

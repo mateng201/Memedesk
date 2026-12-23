@@ -73,15 +73,28 @@ finally {
 }
 
 $ResolvedDist = (Resolve-Path -LiteralPath $DistDir).Path
-if (Test-Path -LiteralPath $ExtractDir) {
-    $ResolvedExtract = (Resolve-Path -LiteralPath $ExtractDir).Path
-    $ExpectedExtract = [System.IO.Path]::GetFullPath((Join-Path $ResolvedDist "MemeDesk-win64-portable"))
-    if (-not [string]::Equals($ResolvedExtract, $ExpectedExtract, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refusing to replace extraction path outside the expected dist folder: $ResolvedExtract"
+$ExtractSynced = $false
+try {
+    if (Test-Path -LiteralPath $ExtractDir) {
+        $ResolvedExtract = (Resolve-Path -LiteralPath $ExtractDir).Path
+        $ExpectedExtract = [System.IO.Path]::GetFullPath((Join-Path $ResolvedDist "MemeDesk-win64-portable"))
+        if (-not [string]::Equals($ResolvedExtract, $ExpectedExtract, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to replace extraction path outside the expected dist folder: $ResolvedExtract"
+        }
+        Remove-Item -LiteralPath $ExtractDir -Recurse -Force -ErrorAction Stop
     }
-    Remove-Item -LiteralPath $ExtractDir -Recurse -Force
+    Expand-Archive -LiteralPath $ZipPath -DestinationPath $ExtractDir -Force
+    $ExtractSynced = $true
+} catch {
+    if ($_.Exception.Message -like "Refusing to replace*") {
+        throw
+    }
+    Write-Warning "Zip was created successfully, but could not replace '$ExtractDir' (likely locked by a running meme-desk.exe or meme.exe MCP process): $($_.Exception.Message)"
 }
-Expand-Archive -LiteralPath $ZipPath -DestinationPath $ExtractDir -Force
 
-Write-Host "[4/4] Done!"
+if ($ExtractSynced) {
+    Write-Host "[4/4] Done!"
+} else {
+    Write-Host "[4/4] Zip ready; close running MemeDesk/MCP processes and re-extract '$ExtractDir' to sync it."
+}
 Get-Item $ReleaseExe, $ZipPath, $ExtractDir | Format-Table Name, Length, LastWriteTime
